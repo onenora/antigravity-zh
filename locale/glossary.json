@@ -51,6 +51,12 @@
     "zh": "模型",
     "avoid": []
   },
+  "Orchestrator": {
+    "zh": "Orchestrator",
+    "avoid": [
+      "编排器"
+    ]
+  },
   "Permission": {
     "zh": "权限",
     "avoid": []
