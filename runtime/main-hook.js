@@ -44,6 +44,7 @@ globalThis.__agzhMainHooked = true;
 
 const paths = require('../lib/paths');
 const { loadConfig } = require('../lib/config');
+const { writeFileAtomic } = require('../lib/io');
 const { buildBundle, buildMetricsBundle, buildMetricsUpdateScript, sourcesSignature } = require('../lib/bundle');
 const { loadNativeMessages } = require('../lib/i18n/store');
 const { appendLog } = require('../lib/log');
@@ -70,6 +71,7 @@ const watchers = [];
 const patchedModules = new WeakMap();
 const hookedApps = new WeakSet();
 const hookedTrays = new WeakSet();
+const hookedMenuProtos = new WeakSet();
 const dynamicLabelHooked = new WeakSet();
 const suppressLabelRecord = new WeakSet();
 
@@ -196,7 +198,7 @@ function writeRuntimeState() {
                 }
             } catch {}
         }
-        fs.writeFileSync(paths.RUNTIME_STATE_FILE, JSON.stringify({
+        writeFileAtomic(paths.RUNTIME_STATE_FILE, JSON.stringify({
             engine: 'hook',
             pid: process.pid,
             version: state.bundle ? state.bundle.version : null,
@@ -302,11 +304,41 @@ function applyMenuTranslation(menu, enable) {
 
 function syncBuiltMenuOriginals(template, menu) {
     if (!Array.isArray(template) || !menu || !Array.isArray(menu.items)) return;
-    const len = Math.min(template.length, menu.items.length);
-    for (let i = 0; i < len; i++) {
-        const tpl = template[i];
+    const pool = template.filter((tpl) => tpl && typeof tpl === 'object');
+    const used = new Set();
+
+    const pickTemplate = (item, idx) => {
+        if (item.id) {
+            const byId = pool.find((t) => !used.has(t) && t.id === item.id);
+            if (byId) return byId;
+        }
+        const rawAtIdx = template[idx];
+        if (rawAtIdx && typeof rawAtIdx === 'object' && !used.has(rawAtIdx)) {
+            const labelMatch = typeof rawAtIdx.label === 'string' && (
+                item.label === rawAtIdx.label || item.label === translateNativeText(rawAtIdx.label)
+            );
+            const roleMatch = !rawAtIdx.label && rawAtIdx.role && item.role === rawAtIdx.role;
+            if (labelMatch || roleMatch) return rawAtIdx;
+        }
+        if (typeof item.label === 'string' && item.label) {
+            const byLabel = pool.find((t) => !used.has(t) && typeof t.label === 'string' && (
+                t.label === item.label || translateNativeText(t.label) === item.label
+            ));
+            if (byLabel) return byLabel;
+        }
+        if (item.role) {
+            const byRole = pool.find((t) => !used.has(t) && t.role === item.role);
+            if (byRole) return byRole;
+        }
+        return null;
+    };
+
+    for (let i = 0; i < menu.items.length; i++) {
         const item = menu.items[i];
-        if (!tpl || !item) continue;
+        if (!item) continue;
+        const tpl = pickTemplate(item, i);
+        if (!tpl) continue;
+        used.add(tpl);
         if (typeof tpl.label === 'string') origLabels.set(item, tpl.label);
         if (typeof tpl.sublabel === 'string') origSublabels.set(item, tpl.sublabel);
         if (typeof tpl.toolTip === 'string') origToolTips.set(item, tpl.toolTip);
@@ -348,6 +380,15 @@ function translateDialogOptions(opts) {
     }
     if (Array.isArray(copy.buttons)) {
         copy.buttons = copy.buttons.map((b) => (typeof b === 'string' ? translateNativeText(b) : b));
+    }
+    return copy;
+}
+
+function translateFileDialogOptions(opts) {
+    if (!opts || typeof opts !== 'object') return opts;
+    const copy = { ...opts };
+    for (const key of ['title', 'message', 'buttonLabel', 'nameFieldLabel']) {
+        if (typeof copy[key] === 'string') copy[key] = translateNativeText(copy[key]);
     }
     return copy;
 }
@@ -412,12 +453,44 @@ function injectWebContents(wc) {
     } catch {}
 }
 
+function handleInPageNavigate(wc) {
+    try {
+        if (!wc || wc.isDestroyed()) return;
+        const url = wc.getURL();
+        if (!APP_URL_RE.test(url)) {
+            if (appContents.delete(wc)) {
+                wcCascadeIds.delete(wc);
+                if (metricsSource) metricsSource.setTrackedIds(getTrackedCascadeIds());
+                writeRuntimeState();
+            }
+            return;
+        }
+        // 首次接触该窗口时仍走完整注入，已注入窗口仅做轻量级遥测与状态同步，避免重复传输整包源码
+        if (!appContents.has(wc)) {
+            injectWebContents(wc);
+            return;
+        }
+        const prevCid = wcCascadeIds.get(wc) || null;
+        const cascadeId = extractCascadeId(url);
+        wcCascadeIds.set(wc, cascadeId);
+        if (state.config && state.config.metrics) {
+            if (!metricsSource) syncMetricsSource();
+            else if (prevCid !== cascadeId) metricsSource.setTrackedIds(getTrackedCascadeIds());
+            const snap = getMetricsSnapshotForCascade(cascadeId);
+            if (snap) {
+                void Promise.resolve(wc.executeJavaScript(buildMetricsUpdateScript(snap), true)).catch(() => {});
+            }
+        }
+        writeRuntimeState();
+    } catch {}
+}
+
 function attachWebContents(wc, injectNow = false) {
     if (!wc || typeof wc.on !== 'function') return;
     const onReady = () => injectWebContents(wc);
     wc.on('dom-ready', onReady);
     wc.on('did-finish-load', onReady);
-    wc.on('did-navigate-in-page', onReady);
+    wc.on('did-navigate-in-page', () => handleInPageNavigate(wc));
     wc.on('did-frame-finish-load', () => {
         try {
             if (!wc.isDestroyed() && APP_URL_RE.test(wc.getURL()) && state.config && state.config.enabled && state.bundle && state.bundle.source) {
@@ -516,10 +589,21 @@ function scheduleReload() {
 
 function startWatchers() {
     if (watchers.length) return;
-    for (const dir of [paths.DATA_DIR, paths.LOCALE_DIR]) {
+    const runtimeStateName = path.basename(paths.RUNTIME_STATE_FILE);
+    const runtimeDir = path.join(paths.ROOT_DIR, 'runtime');
+    for (const dir of [paths.DATA_DIR, paths.LOCALE_DIR, runtimeDir]) {
         try {
             if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-            const w = fs.watch(dir, () => scheduleReload());
+            const w = fs.watch(dir, (_ev, filename) => {
+                // 跳过本进程写入 runtime-state.json 与临时原子文件产生的事件，防止自触发热更新循环
+                if (filename) {
+                    const name = String(filename);
+                    if (name.endsWith('.tmp')) return;
+                    if (dir === paths.DATA_DIR && name === runtimeStateName) return;
+                    if (dir === runtimeDir && name === 'main-hook.js') return;
+                }
+                scheduleReload();
+            });
             if (w.unref) w.unref();
             watchers.push(w);
         } catch {}
@@ -573,9 +657,19 @@ function patchElectron(electron) {
                 let rawToolTip;
                 if (options && typeof options === 'object') {
                     nextOptions = { ...options };
-                    if (typeof options.label === 'string') rawLabel = options.label;
-                    if (typeof options.sublabel === 'string') rawSublabel = options.sublabel;
-                    if (typeof options.toolTip === 'string') rawToolTip = options.toolTip;
+                    const enabled = Boolean(state.config && state.config.enabled);
+                    if (typeof options.label === 'string') {
+                        rawLabel = options.label;
+                        if (enabled) nextOptions.label = translateNativeText(options.label);
+                    }
+                    if (typeof options.sublabel === 'string') {
+                        rawSublabel = options.sublabel;
+                        if (enabled) nextOptions.sublabel = translateNativeText(options.sublabel);
+                    }
+                    if (typeof options.toolTip === 'string') {
+                        rawToolTip = options.toolTip;
+                        if (enabled) nextOptions.toolTip = translateNativeText(options.toolTip);
+                    }
                     if (typeof options.click === 'function') {
                         const origClick = options.click;
                         nextOptions.click = function wrappedMenuItemClick(menuItem, ...clickRest) {
@@ -632,6 +726,16 @@ function patchElectron(electron) {
                 return typeof v === 'function' ? v.bind(target) : v;
             }
         });
+        if (RealMenu.prototype && typeof RealMenu.prototype.popup === 'function' && !hookedMenuProtos.has(RealMenu.prototype)) {
+            hookedMenuProtos.add(RealMenu.prototype);
+            const origPopup = RealMenu.prototype.popup;
+            RealMenu.prototype.popup = function patchedMenuPopup(...args) {
+                try {
+                    applyMenuTranslation(this, Boolean(state.config && state.config.enabled));
+                } catch {}
+                return origPopup.apply(this, args);
+            };
+        }
     }
 
     if (RealTray && RealTray.prototype && origTraySetContextMenu && !hookedTrays.has(RealTray)) {
@@ -686,6 +790,24 @@ function patchElectron(electron) {
                 } catch {}
                 return origErr(title, content);
             };
+        }
+        for (const fnName of ['showOpenDialog', 'showOpenDialogSync', 'showSaveDialog', 'showSaveDialogSync']) {
+            if (typeof RealDialog[fnName] === 'function') {
+                const origFn = RealDialog[fnName].bind(RealDialog);
+                dialogOverrides[fnName] = (...args) => {
+                    try {
+                        if (state.config && state.config.enabled) {
+                            if (args.length >= 2 && args[1] && typeof args[1] === 'object') {
+                                return origFn(args[0], translateFileDialogOptions(args[1]), ...args.slice(2));
+                            }
+                            if (args[0] && typeof args[0] === 'object') {
+                                return origFn(translateFileDialogOptions(args[0]), ...args.slice(1));
+                            }
+                        }
+                    } catch {}
+                    return origFn(...args);
+                };
+            }
         }
         PatchedDialog = new Proxy(RealDialog, {
             get(target, prop) {

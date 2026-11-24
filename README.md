@@ -21,7 +21,7 @@ Antigravity 简体中文本地化与字体增强工具。
 
 - **系统**：macOS 27.2（Apple Silicon M1）
 - **Node.js**：`v26.13.0`（最低 `>= 22`）
-- **应用**：Antigravity `2.34.0` 官方版（`/Applications/Antigravity.app`）
+- **应用**：Antigravity `2.35.0` 官方版（`/Applications/Antigravity.app`）
 
 ---
 
@@ -47,10 +47,15 @@ node bin/cli.js launcher
 # 6. （可选）关闭或重新开启实时遥测胶囊（默认开启）
 node bin/cli.js metrics off
 
-# 7. 查看服务、Fuse、启动器、遥测与窗口状态
+# 7. （可选）热更新配置、暂停/恢复汉化或执行环境诊断
+node bin/cli.js config --font "PingFang SC" --code-font "JetBrains Mono"
+node bin/cli.js disable   # 暂停汉化（enable 恢复）
+node bin/cli.js doctor    # 诊断签名、字体、自定义词条、启动器与日志
+
+# 8. 查看服务、Fuse、启动器、遥测与窗口状态
 node bin/cli.js status
 
-# 8. 卸载，恢复官方英文界面
+# 9. 卸载，恢复官方英文界面
 node bin/cli.js uninstall
 ```
 
@@ -61,6 +66,8 @@ npm run setup     # 安装
 npm run launch    # CLI 启动
 npm run launcher  # 构建原生 Swift 启动器（可选）
 npm run status    # 状态
+npm run doctor    # 诊断
+npm test          # 运行单元测试
 npm run remove    # 卸载
 ```
 
@@ -68,7 +75,8 @@ npm run remove    # 卸载
 
 | 参数 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `--font <字体名>` | `JKaiMono` | 自定义字体；`none` 禁用字体注入 |
+| `--font <字体名>` | `JKaiMono` | 全局 UI 字体；`none` 禁用字体注入 |
+| `--code-font <字体名>` | 跟随 `--font` | 代码编辑器与终端独立字体；`none` 不覆盖代码区，`inherit` 恢复跟随 |
 | `--brand-title <模式>` | `english` | 品牌名：`english`（保持英文）/ `hidden`（隐藏）/ `translated`（翻译） |
 | `--engine <模式>` | `auto` | 引擎：`auto`（Hook 优先，自动降级）/ `hook`（仅主进程 Hook）/ `cdp`（仅事件驱动 CDP） |
 | `--metrics` / `--no-metrics` | `true` | 开启或关闭实时遥测胶囊（默认开启，亦可运行 `metrics on\|off`） |
@@ -101,10 +109,12 @@ antigravity-zh/
 │   ├── service.js      # 运行时部署与 LaunchAgent
 │   ├── bundle.js       # 注入载荷构建
 │   ├── cdp.js          # Browser-level CDP（autoAttach）与目标发现
+│   ├── io.js           # 原子写入与保 inode 同步工具
 │   ├── log.js          # 日志轮转写入
 │   ├── metrics/        # 遥测解码、会话指标计算与 SQLite WAL 增量监听
 │   └── i18n/           # 词库工具（原文提取、校验整理）
 ├── runtime/            # 注入引擎（main-hook、translator、i18n、font、metrics）
+├── test/               # Node 内置 node:test 自动化测试套件
 ├── .agents/skills/     # 仓库级词库维护 Skill
 └── locale/             # 简体中文词库、原生菜单词表、术语表
 ```

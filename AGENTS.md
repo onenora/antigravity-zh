@@ -4,7 +4,7 @@
 
 ## 基线
 
-- 以本机安装的 Antigravity 为准，当前基线 **2.34.0**，只向后兼容新版本。
+- 以本机安装的 Antigravity 为准，当前基线 **2.35.0**，只向后兼容新版本。
 - 本项目版本号（`package.json` 的 `version`）跟随 Antigravity 基线版本同步升级，升级词库时一并更新 `package.json`、`AGENTS.md` 与 `README.md` 中的版本号。
 - 原文不在当前版本中的词条视为历史包袱，由 `i18n fmt` 自动移除；不要为旧版本保留词条。
 
@@ -85,8 +85,10 @@ lib/i18n/               extract（bundle 文本提取）· catalog（清单生�
 lib/bundle.js           注入载荷构建（buildBundle 汉化与 buildMetricsBundle 遥测胶囊解耦）
 lib/cdp.js              降级引擎：单连接 Browser-level CDP（autoAttach）与目标发现
 lib/daemon.js           事件驱动后台守护进程（fs.watch + 兜底巡检，纯 CDP 降级用）
+lib/io.js               原子文件写入与复制工具
 lib/launcher.js         原生 Swift 启动器编译与打包（~/Applications/Antigravity-zh.app）
-launcher/main.swift     原生 Swift 启动器源码（零运行时 Node 依赖）
+launcher/main.swift     原生 Swift 启动器源码（零运行时 Node 依赖，含 AGZH_LAUNCHER_TEST 自测）
+test/                   基于 node:test 的零依赖自动化单元测试套件
 .agents/skills/         仓库内词库维护 Skill
 lib/log.js              日志轮转写入
 ```

@@ -48,23 +48,29 @@ function parseRgba(str) {
 }
 
 const DEFAULT_FONT_STACK = '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+const fontInstallCache = new Map();
 
 function isFontInstalled(name) {
     if (!name) return false;
+    if (fontInstallCache.has(name)) return fontInstallCache.get(name);
+    let ok = true;
     try {
         const canvas = document.createElement('canvas');
         const ctx = canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
-        if (!ctx) return true;
-        const sample = 'mmmmmmmmmmlli 汉化字体 0123456789';
-        return ['monospace', 'serif', 'sans-serif'].some((base) => {
-            ctx.font = `72px ${base}`;
-            const width = ctx.measureText(sample).width;
-            ctx.font = `72px "${name}", ${base}`;
-            return ctx.measureText(sample).width !== width;
-        });
+        if (ctx) {
+            const sample = 'mmmmmmmmmmlli 汉化字体 0123456789';
+            ok = ['monospace', 'serif', 'sans-serif'].some((base) => {
+                ctx.font = `72px ${base}`;
+                const width = ctx.measureText(sample).width;
+                ctx.font = `72px "${name}", ${base}`;
+                return ctx.measureText(sample).width !== width;
+            });
+        }
     } catch {
-        return true;
+        ok = true;
     }
+    fontInstallCache.set(name, ok);
+    return ok;
 }
 
 function resolveFontStack(target, sampleEl) {
@@ -226,6 +232,13 @@ let anchor = null;
 let observedLeft = null;
 let observedRight = null;
 let resizeObserver = null;
+let themeObserver = null;
+let colorSchemeQuery = null;
+let themeDirty = true;
+let lastThemeAnchor = null;
+let lastThemeLeft = null;
+const lastCssVars = Object.create(null);
+let lastPosKey = '';
 let rafId = 0;
 let pollTimer = null;
 let closeTimer = null;
@@ -594,64 +607,91 @@ function ensureAnchor() {
     return anchor;
 }
 
+function setHostVar(name, val) {
+    if (lastCssVars[name] === val) return;
+    lastCssVars[name] = val;
+    host.style.setProperty(name, val);
+}
+
+function applyThemeIfNeeded(target, gapInfo) {
+    const leftEl = gapInfo ? gapInfo.leftEl : null;
+    if (!themeDirty && target === lastThemeAnchor && leftEl === lastThemeLeft) return;
+    themeDirty = false;
+    lastThemeAnchor = target;
+    lastThemeLeft = leftEl;
+
+    const theme = detectTheme(target, gapInfo);
+    const nextThemeAttr = theme.dark ? 'dark' : 'light';
+    if (host.getAttribute('data-theme') !== nextThemeAttr) {
+        host.setAttribute('data-theme', nextThemeAttr);
+    }
+    setHostVar('--agzh-font', resolveFontStack(target, leftEl));
+    setHostVar('--agzh-fg', theme.fg);
+    setHostVar('--agzh-fg-hover', theme.fgHover);
+    setHostVar('--agzh-divider', theme.divider);
+    setHostVar('--agzh-card-bg', theme.cardBg);
+    setHostVar('--agzh-card-fg', theme.cardFg);
+    setHostVar('--agzh-card-border', theme.cardBorder);
+    setHostVar('--agzh-pill-bg', theme.pillBg);
+    setHostVar('--agzh-accent', theme.accent);
+}
+
 function updatePosition() {
     rafId = 0;
     if (document.hidden) {
-        host.style.display = 'none';
+        if (host.style.display !== 'none') host.style.display = 'none';
         hideCard();
         return;
     }
     mountHost();
     const target = ensureAnchor();
     if (!target) {
-        host.style.display = 'none';
+        if (host.style.display !== 'none') host.style.display = 'none';
         hideCard();
         return;
     }
     const r = target.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) {
-        host.style.display = 'none';
+        if (host.style.display !== 'none') host.style.display = 'none';
         hideCard();
         return;
     }
 
     const gapInfo = findToolbarGap(target, r);
     observeTargets(target, gapInfo ? gapInfo.leftEl : null, gapInfo ? gapInfo.rightEl : null);
+    applyThemeIfNeeded(target, gapInfo);
 
-    const theme = detectTheme(target, gapInfo);
-    host.setAttribute('data-theme', theme.dark ? 'dark' : 'light');
-    host.style.setProperty('--agzh-font', resolveFontStack(target, gapInfo ? gapInfo.leftEl : null));
-    host.style.setProperty('--agzh-fg', theme.fg);
-    host.style.setProperty('--agzh-fg-hover', theme.fgHover);
-    host.style.setProperty('--agzh-divider', theme.divider);
-    host.style.setProperty('--agzh-card-bg', theme.cardBg);
-    host.style.setProperty('--agzh-card-fg', theme.cardFg);
-    host.style.setProperty('--agzh-card-border', theme.cardBorder);
-    host.style.setProperty('--agzh-pill-bg', theme.pillBg);
-    host.style.setProperty('--agzh-accent', theme.accent);
-
-    host.style.display = 'block';
+    if (host.style.display !== 'block') host.style.display = 'block';
     if (gapInfo) {
-        pill.setAttribute('data-mode', 'inline');
         const leftPx = Math.round(gapInfo.leftEdge + 10);
         const maxWidthPx = Math.max(80, Math.floor(gapInfo.rightEdge - leftPx - 10));
         const topPx = Math.max(4, Math.round(gapInfo.centerY - 11));
-        host.style.left = `${leftPx}px`;
-        host.style.top = `${topPx}px`;
-        host.style.right = 'auto';
-        host.style.bottom = 'auto';
-        host.style.maxWidth = `${maxWidthPx}px`;
+        const posKey = `i:${leftPx}:${topPx}:${maxWidthPx}`;
+        if (posKey !== lastPosKey) {
+            lastPosKey = posKey;
+            pill.setAttribute('data-mode', 'inline');
+            host.style.left = `${leftPx}px`;
+            host.style.top = `${topPx}px`;
+            host.style.right = 'auto';
+            host.style.bottom = 'auto';
+            host.style.maxWidth = `${maxWidthPx}px`;
+        }
     } else {
-        pill.setAttribute('data-mode', 'floating');
         const rightPx = Math.max(8, Math.round(window.innerWidth - r.right + 2));
         const preferredBottom = Math.round(window.innerHeight - r.top + 6);
         const maxBottom = Math.max(8, window.innerHeight - 32);
         const bottomPx = Math.max(8, Math.min(preferredBottom, maxBottom));
-        host.style.left = 'auto';
-        host.style.top = 'auto';
-        host.style.right = `${rightPx}px`;
-        host.style.bottom = `${bottomPx}px`;
-        host.style.maxWidth = `${Math.max(120, Math.round(r.width - 16))}px`;
+        const maxWidthPx = Math.max(120, Math.round(r.width - 16));
+        const posKey = `f:${rightPx}:${bottomPx}:${maxWidthPx}`;
+        if (posKey !== lastPosKey) {
+            lastPosKey = posKey;
+            pill.setAttribute('data-mode', 'floating');
+            host.style.left = 'auto';
+            host.style.top = 'auto';
+            host.style.right = `${rightPx}px`;
+            host.style.bottom = `${bottomPx}px`;
+            host.style.maxWidth = `${maxWidthPx}px`;
+        }
     }
 
     if (card.getAttribute('data-visible') === 'true') {
@@ -1018,10 +1058,22 @@ const onPillClick = (e) => {
     else hideCard();
 };
 const onDocClick = (e) => {
-    schedulePosition();
+    if (!anchor || !anchor.isConnected) schedulePosition();
     if (!pinned) return;
     if (e.composedPath && e.composedPath().includes(host)) return;
     hideCard();
+};
+const onScroll = (e) => {
+    // 跳过与输入栏无关的内部滚动（对话流、Monaco 编辑器、终端），避免每帧触发布局重排
+    if (anchor && anchor.isConnected && e && e.target && e.target !== document && e.target !== window) {
+        if (typeof e.target.contains === 'function' && !e.target.contains(anchor)) return;
+    }
+    schedulePosition();
+};
+const markThemeDirty = () => {
+    themeDirty = true;
+    cachedAccent = null;
+    schedulePosition();
 };
 const onKeyDown = (e) => {
     if (e.key === 'Escape' && (pinned || card.getAttribute('data-visible') === 'true')) {
@@ -1039,14 +1091,29 @@ card.addEventListener('mouseleave', onCardLeave);
 document.addEventListener('click', onDocClick, true);
 document.addEventListener('keydown', onKeyDown, true);
 window.addEventListener('resize', schedulePosition);
-document.addEventListener('scroll', schedulePosition, true);
+document.addEventListener('scroll', onScroll, true);
 document.addEventListener('visibilitychange', schedulePosition);
+
+try {
+    if (typeof MutationObserver === 'function') {
+        themeObserver = new MutationObserver(markThemeDirty);
+        const obsOpts = { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] };
+        if (document.documentElement) themeObserver.observe(document.documentElement, obsOpts);
+        if (document.body) themeObserver.observe(document.body, obsOpts);
+    }
+    if (typeof window.matchMedia === 'function') {
+        colorSchemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
+        if (typeof colorSchemeQuery.addEventListener === 'function') {
+            colorSchemeQuery.addEventListener('change', markThemeDirty);
+        }
+    }
+} catch {}
 
 pollTimer = setInterval(() => {
     if (!document.hidden && (!anchor || !anchor.isConnected)) {
         schedulePosition();
     }
-}, 800);
+}, 1000);
 
 if (typeof AGZH_METRICS_REGISTER === 'function') {
     AGZH_METRICS_REGISTER((next) => {
@@ -1064,10 +1131,16 @@ AGZH_ONTEARDOWN(() => {
     if (resizeObserver) {
         try { resizeObserver.disconnect(); } catch {}
     }
+    if (themeObserver) {
+        try { themeObserver.disconnect(); } catch {}
+    }
+    if (colorSchemeQuery && typeof colorSchemeQuery.removeEventListener === 'function') {
+        try { colorSchemeQuery.removeEventListener('change', markThemeDirty); } catch {}
+    }
     document.removeEventListener('click', onDocClick, true);
     document.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('resize', schedulePosition);
-    document.removeEventListener('scroll', schedulePosition, true);
+    document.removeEventListener('scroll', onScroll, true);
     document.removeEventListener('visibilitychange', schedulePosition);
     hideCard();
     host.remove();

@@ -1,6 +1,6 @@
 {
   "name": "antigravity-zh",
-  "version": "2.34.0",
+  "version": "2.35.0",
   "description": "Antigravity macOS 简体中文汉化：双引擎运行时注入（主进程 Hook + 事件驱动 CDP），不修改应用包，保留官方签名与应用内更新",
   "main": "bin/cli.js",
   "bin": {
@@ -11,7 +11,10 @@
     "launch": "node bin/cli.js launch",
     "launcher": "node bin/cli.js launcher",
     "status": "node bin/cli.js status",
-    "remove": "node bin/cli.js uninstall"
+    "doctor": "node bin/cli.js doctor",
+    "remove": "node bin/cli.js uninstall",
+    "test": "node --test",
+    "check": "node bin/cli.js i18n check"
   },
   "keywords": [
     "antigravity",

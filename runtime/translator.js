@@ -59,11 +59,16 @@ function compilePattern(key, value) {
             }
         }
     }
+    const captureMap = new Map();
+    for (let i = 0; i < captures.length; i++) {
+        captureMap.set(captures[i].name, { index: i, numeric: captures[i].numeric });
+    }
     return {
         key,
         re: new RegExp(`^${source}$`),
         loose: new RegExp(`^${source}$`, 'i'),
         captures,
+        captureMap,
         value,
         weight: literal.length,
         hint,
@@ -123,10 +128,10 @@ function createTranslator(messages) {
 
     function fill(p, m, depth, skip) {
         return p.value.replace(PLACEHOLDER, (all, _hash, name) => {
-            const i = p.captures.findIndex((c) => c.name === name);
-            if (i < 0) return all;
-            const text = m[i + 1];
-            return p.captures[i].numeric || depth >= MAX_DEPTH ? text : (resolve(text, depth + 1, skip) ?? text);
+            const cap = p.captureMap.get(name);
+            if (!cap) return all;
+            const text = m[cap.index + 1];
+            return cap.numeric || depth >= MAX_DEPTH ? text : (resolve(text, depth + 1, skip) ?? text);
         });
     }
 
@@ -175,10 +180,11 @@ function createTranslator(messages) {
         // 模式区分大小写，容忍句首小写（如逗号列表中的 "ran 2 commands"）；多词文本再忽略大小写匹配一轮
         const candidates = candidatePatterns(lc);
         if (candidates.length) {
-            const cap = s[0].toUpperCase() + s.slice(1);
+            const c0 = s.charCodeAt(0);
+            const cap = c0 >= 97 && c0 <= 122 ? s[0].toUpperCase() + s.slice(1) : null;
             for (const p of candidates) {
                 if (p.key === skip || !lc.includes(p.hint)) continue;
-                const m = p.re.exec(s) || (cap !== s && p.re.exec(cap));
+                const m = p.re.exec(s) || (cap && p.re.exec(cap));
                 if (m) return fill(p, m, depth, skip);
             }
             if (s.includes(' ')) {
@@ -194,7 +200,7 @@ function createTranslator(messages) {
         const shortcut = SHORTCUT.exec(s);
         if (shortcut) {
             const base = resolve(shortcut[1], depth + 1, skip);
-            if (base != null) return `${base} (${shortcut[2]})`;
+            if (base) return `${base} (${shortcut[2]})`;
         }
         if (s.length > 1 && s.endsWith(':')) {
             const base = resolve(s.slice(0, -1).trim(), depth + 1, skip);

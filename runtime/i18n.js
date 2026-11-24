@@ -8,6 +8,7 @@
     const { translate } = createTranslator(AGZH_MESSAGES);
 
     const ATTRS = ['placeholder', 'title', 'aria-label'];
+    const NO_ATTR_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT']);
     const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'PRE', 'CODE', 'svg']);
     const MAX_INLINE = 4;
     // 不翻译的区域：代码与编辑器、输入框、终端、文件路径、用户消息与模型回复正文
@@ -153,20 +154,42 @@
         return true;
     }
 
-    function isolated(node) {
+    function isolated(node, isoCache) {
         let el = node.nodeType === 1 ? node : node.parentElement || node.host;
+        const visited = isoCache ? [] : null;
+        let result = false;
         while (el) {
-            if (el.isContentEditable || el.closest(ISOLATE)) return true;
-            const root = el.getRootNode();
-            el = root && root.host;
+            if (isoCache && isoCache.has(el)) {
+                result = isoCache.get(el);
+                break;
+            }
+            if (visited) visited.push(el);
+            if (el.isContentEditable || (typeof el.matches === 'function' && el.matches(ISOLATE))) {
+                result = true;
+                break;
+            }
+            if (!isoCache && typeof el.closest === 'function' && el.closest(ISOLATE)) {
+                result = true;
+                break;
+            }
+            if (el.parentElement) {
+                el = el.parentElement;
+            } else {
+                const root = typeof el.getRootNode === 'function' ? el.getRootNode() : null;
+                el = root && root.host ? root.host : null;
+            }
         }
-        return false;
+        if (visited) {
+            for (const v of visited) isoCache.set(v, result);
+        }
+        return result;
     }
 
     function visitElement(el) {
+        if (NO_ATTR_TAGS.has(el.tagName)) return;
+        if (el.isContentEditable || (typeof el.matches === 'function' && el.matches(ISOLATE))) return;
         visitAttrs(el);
         if (SKIP_TAGS.has(el.tagName)) return;
-        if (el.isContentEditable || el.matches(ISOLATE)) return;
         if (el.shadowRoot) observeRoot(el.shadowRoot);
         if (visitGroup(el)) {
             for (const child of el.children) visitElement(child);
@@ -178,27 +201,58 @@
         }
     }
 
-    function visit(node) {
+    function refreshGroupParent(parent, isoCache) {
+        if (!parent || !parent.isConnected || SKIP_TAGS.has(parent.tagName) || isolated(parent, isoCache)) return;
+        if (visitGroup(parent)) return;
+        groups.delete(parent);
+        for (const child of parent.childNodes) {
+            if (child.nodeType === 3) visitText(child);
+        }
+    }
+
+    function visit(node, isoCache) {
         if (node.nodeType === 1) {
-            if (!isolated(node)) visitElement(node);
+            if (!isolated(node, isoCache)) visitElement(node);
         } else if (node.nodeType === 3) {
             const parent = node.parentElement;
-            if (!parent || SKIP_TAGS.has(parent.tagName) || isolated(parent)) return;
+            if (!parent || SKIP_TAGS.has(parent.tagName) || isolated(parent, isoCache)) return;
             // 新增或被框架更新的文本先按所在分组整体翻译；原为分组但已不成句时拆回逐节点翻译
             if (visitGroup(parent)) return;
             if (!groups.has(parent)) return visitText(node);
             groups.delete(parent);
             for (const child of parent.childNodes) if (child.nodeType === 3) visitText(child);
         } else if (node.nodeType === 11) {
-            for (const child of node.childNodes) visit(child);
+            for (const child of node.childNodes) visit(child, isoCache);
         }
     }
 
     const observer = new MutationObserver((mutations) => {
+        const isoCache = new Map();
+        const addedNodes = new Set();
+        const textTargets = new Set();
+        const attrTargets = new Set();
+        const groupParents = new Set();
+
         for (const m of mutations) {
-            if (m.type === 'childList') m.addedNodes.forEach(visit);
-            else if (m.type === 'characterData') visit(m.target);
-            else if (m.type === 'attributes' && !isolated(m.target)) visitAttrs(m.target);
+            if (m.type === 'childList') {
+                for (const n of m.addedNodes) addedNodes.add(n);
+                if (m.removedNodes && m.removedNodes.length && m.target && m.target.nodeType === 1 && groups.has(m.target)) {
+                    groupParents.add(m.target);
+                }
+            } else if (m.type === 'characterData') {
+                textTargets.add(m.target);
+            } else if (m.type === 'attributes') {
+                attrTargets.add(m.target);
+            }
+        }
+
+        for (const n of addedNodes) visit(n, isoCache);
+        for (const p of groupParents) refreshGroupParent(p, isoCache);
+        for (const t of textTargets) visit(t, isoCache);
+        for (const el of attrTargets) {
+            if (el && el.nodeType === 1 && !NO_ATTR_TAGS.has(el.tagName) && !isolated(el, isoCache)) {
+                visitAttrs(el);
+            }
         }
     });
     const OBSERVE = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS };
