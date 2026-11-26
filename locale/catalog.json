@@ -1,5 +1,5 @@
 {
-  "app": "2.35.1",
+  "app": "2.35.2",
   "strings": [
     "\" already exists.",
     "\" not found.",
@@ -406,6 +406,8 @@
     "Application Menu",
     "Applied",
     "Applied {0}",
+    "Applies to /btw and messages sent after this turn",
+    "Applies to messages sent after this turn",
     "Apply",
     "Apply {0}",
     "Approval",
@@ -2486,7 +2488,6 @@
     "MMMM do, y",
     "Mode",
     "Model",
-    "Model cannot be changed while the agent is running",
     "Model Credits",
     "Model Label",
     "Model Name:",
@@ -3629,6 +3630,7 @@
     "Select Model to Send Message",
     "Select model with {0}",
     "Select model, current: {0}",
+    "Select model, current: {0}. {1}",
     "Select model, current: {0}{1}{2}",
     "Select Next Conversation",
     "Select or enter a workspace URI",
