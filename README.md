@@ -11,8 +11,8 @@ Antigravity 简体中文本地化与字体增强工具。
   - **降级引擎（事件驱动 Browser CDP）**：当未来上游版本关闭 `EnableNodeCliInspectArguments` Fuse 时自动降级，单连接 `Target.setAutoAttach` + `fs.watch` 替代高频轮询。
 - **独立原生启动器（可选）**：运行 `node bin/cli.js launcher` 可用原生 Swift 编译生成 `~/Applications/Antigravity-zh.app`（复用官方图标，零 Node.js 运行时依赖，不留双 Dock 图标），构建后也可直接通过启动台、Spotlight 或 Dock 点击启动。
 - **热更新**：配置与自定义词条保存后数秒生效，无需重启应用。
-- **精准隔离**：代码编辑器、终端、对话正文与文件路径保持原样。
-- **实时遥测胶囊（默认开启，可关闭）**：在输入框旁悬浮展示本轮与累计上下文水位线、端到端/纯流式速率、TTFT、思考与正文拆分、缓存命中率；与汉化载荷完全解耦，开关不触发界面重注闪烁（可运行 `node bin/cli.js metrics off` 关闭）。
+- **精准隔离**：代码编辑器、终端、对话正文、文件路径与官方上下文/用量卡片保持原样。
+- **精简遥测胶囊（默认开启，可关闭）**：在输入框旁轻量展示本轮生成速率（tok/s）、TTFT 与缓存命中率（与官方上下文窗口卡片互补不重复）；与汉化载荷完全解耦，开关不触发界面重注闪烁（可运行 `node bin/cli.js metrics off` 关闭）。
 - **字体覆盖与保护**：默认 [JKaiMono](https://github.com/onenora/JKaiMono)，覆盖 UI、编辑器与终端并保护图标字体；字体未安装时保持系统字体。
 
 ---
@@ -21,7 +21,7 @@ Antigravity 简体中文本地化与字体增强工具。
 
 - **系统**：macOS 27.2（Apple Silicon M1）
 - **Node.js**：`v26.13.0`（最低 `>= 22`）
-- **应用**：Antigravity `2.37.0` 官方版（`/Applications/Antigravity.app`）
+- **应用**：Antigravity `2.38.0` 官方版（`/Applications/Antigravity.app`）
 
 ---
 
@@ -80,7 +80,7 @@ npm run remove    # 卸载
 | `--brand-title <模式>` | `english` | 品牌名：`english`（保持英文）/ `hidden`（隐藏）/ `translated`（翻译） |
 | `--engine <模式>` | `auto` | 引擎：`auto`（Hook 优先，自动降级）/ `hook`（仅主进程 Hook）/ `cdp`（仅事件驱动 CDP） |
 | `--metrics` / `--no-metrics` | `true` | 开启或关闭实时遥测胶囊（默认开启，亦可运行 `metrics on\|off`） |
-| `--restart` | `false` | `launch` 时若应用正以英文运行，先退出再重启 |
+| `--restart` | `false` | `launch` 时若应用已在运行（含汉化运行中），先退出再重启 |
 | `-h`, `--help` | - | 查看命令行帮助 |
 
 #### 用户文件
@@ -111,7 +111,7 @@ antigravity-zh/
 │   ├── cdp.js          # Browser-level CDP（autoAttach）与目标发现
 │   ├── io.js           # 原子写入与保 inode 同步工具
 │   ├── log.js          # 日志轮转写入
-│   ├── metrics/        # 遥测解码、会话指标计算与 SQLite WAL 增量监听
+│   ├── metrics/        # 本轮遥测解码、指标计算与 SQLite WAL 监听
 │   └── i18n/           # 词库工具（原文提取、校验整理）
 ├── runtime/            # 注入引擎（main-hook、translator、i18n、font、metrics）
 ├── test/               # Node 内置 node:test 自动化测试套件

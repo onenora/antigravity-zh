@@ -15,7 +15,7 @@ function createMockDom() {
             this.nodeType = nodeType;
             this.parentElement = null;
             this.childNodes = [];
-            this.isConnected = true;
+            this.isConnected = false;
         }
         getRootNode() {
             let cur = this;
@@ -61,7 +61,11 @@ function createMockDom() {
         }
         appendChild(child) {
             child.parentElement = this;
-            child.isConnected = this.isConnected;
+            const setConnected = (node, connected) => {
+                node.isConnected = connected;
+                for (const c of node.childNodes || []) setConnected(c, connected);
+            };
+            setConnected(child, this.isConnected);
             this.childNodes.push(child);
             return child;
         }
@@ -70,7 +74,11 @@ function createMockDom() {
             if (idx >= 0) {
                 this.childNodes.splice(idx, 1);
                 child.parentElement = null;
-                child.isConnected = false;
+                const setDisconnected = (node) => {
+                    node.isConnected = false;
+                    for (const c of node.childNodes || []) setDisconnected(c);
+                };
+                setDisconnected(child);
             }
             return child;
         }
@@ -95,6 +103,8 @@ function createMockDom() {
         }
         matches(selector) {
             if (selector.includes('[data-file-uri]') && this.attrs.has('data-file-uri')) return true;
+            if (selector.includes('[data-testid="context-usage-panel"]') && this.getAttribute('data-testid') === 'context-usage-panel') return true;
+            if (selector.includes('[data-testid="model-quota-panel"]') && this.getAttribute('data-testid') === 'model-quota-panel') return true;
             if (selector.includes('.monaco-editor') && this.className.split(/\s+/).includes('monaco-editor')) return true;
             if (selector.includes('pre') && this.tagName === 'PRE') return true;
             if (selector.includes('[translate="no"]') && this.getAttribute('translate') === 'no') return true;
@@ -137,6 +147,7 @@ function createMockDom() {
     }
 
     const root = new MockElement('html');
+    root.isConnected = true;
     const head = new MockElement('head');
     const body = new MockElement('body');
     root.appendChild(head);
@@ -242,6 +253,14 @@ describe('runtime/i18n DOM engine', () => {
         const isolatedText = new MockText('Settings');
         isolatedFile.appendChild(isolatedText);
 
+        const contextCard = new MockElement('div', { 'data-testid': 'context-usage-panel' });
+        const contextText = new MockText('Context Window');
+        contextCard.appendChild(contextText);
+
+        const quotaCard = new MockElement('div', { 'data-testid': 'model-quota-panel' });
+        const quotaText = new MockText('Usage');
+        quotaCard.appendChild(quotaText);
+
         const group = new MockElement('div');
         const g1 = new MockText('Show ');
         const g2 = new MockText('3');
@@ -253,6 +272,8 @@ describe('runtime/i18n DOM engine', () => {
         document.body.appendChild(btn);
         document.body.appendChild(input);
         document.body.appendChild(isolatedFile);
+        document.body.appendChild(contextCard);
+        document.body.appendChild(quotaCard);
         document.body.appendChild(group);
 
         const teardowns = [];
@@ -264,6 +285,8 @@ describe('runtime/i18n DOM engine', () => {
             AGZH_MESSAGES: {
                 Settings: '设置',
                 Search: '搜索',
+                'Context Window': '上下文窗口',
+                Usage: '用量',
                 'Show {#n} more': '显示另外 {n} 项',
                 Show: '显示'
             },
@@ -274,9 +297,11 @@ describe('runtime/i18n DOM engine', () => {
         assert.equal(btnText.nodeValue, '设置');
         assert.equal(btn.getAttribute('title'), '设置');
         assert.equal(input.getAttribute('placeholder'), '搜索');
-        // 回归验证：孤立元素自身及其属性都不应被翻译
+        // 回归验证：孤立元素自身及其属性、官方上下文/用量卡片均不应被翻译
         assert.equal(isolatedText.nodeValue, 'Settings');
         assert.equal(isolatedFile.getAttribute('title'), 'Settings');
+        assert.equal(contextText.nodeValue, 'Context Window');
+        assert.equal(quotaText.nodeValue, 'Usage');
         // 分组翻译
         assert.equal(g1.nodeValue, '显示另外 3 项');
         assert.equal(g2.nodeValue, '');
@@ -322,8 +347,15 @@ describe('runtime/font CSS injection', () => {
     });
 });
 
-describe('runtime/metrics performance guards', () => {
-    it('caches font installation check and ignores unrelated scroll targets', () => {
+describe('runtime/metrics capsule & performance guards', () => {
+    function collectText(node) {
+        if (!node) return '';
+        let out = node.textContent || '';
+        for (const c of node.childNodes || []) out += collectText(c);
+        return out;
+    }
+
+    it('renders streamlined pill without hover card, caches font check, and ignores unrelated scroll', () => {
         const dom = createMockDom();
         const composer = new dom.MockElement('div', { 'data-testid': 'composer' });
         const unrelatedScrollBox = new dom.MockElement('div');
@@ -332,6 +364,7 @@ describe('runtime/metrics performance guards', () => {
 
         const rafQueue = [];
         const teardowns = [];
+        let updater = null;
         const sandbox = {
             document: dom.document,
             window: dom.window,
@@ -345,12 +378,38 @@ describe('runtime/metrics performance guards', () => {
             clearInterval: () => {},
             AGZH_METRICS_FONT: 'InstalledFont',
             AGZH_METRICS_INIT: null,
-            AGZH_METRICS_REGISTER: () => {},
+            AGZH_METRICS_REGISTER: (fn) => { updater = fn; },
             AGZH_ONTEARDOWN: (fn) => teardowns.push(fn)
         };
         vm.runInNewContext(readRuntime('metrics.js'), sandbox);
         while (rafQueue.length) rafQueue.shift()();
         assert.equal(dom.getCanvasCreations(), 1);
+
+        // 推送就绪快照，验证仅渲染胶囊且无悬停详情卡
+        updater({
+            status: 'ready',
+            model: 'gemini-3-pro',
+            lastCall: {
+                tokPerSec: 45.2,
+                streamTokPerSec: 68.4,
+                ttftMs: 1200,
+                thinkingTokens: 300,
+                responseTokens: 500,
+                cacheHitRate: 0.924,
+            }
+        });
+        while (rafQueue.length) rafQueue.shift()();
+
+        const host = dom.document.getElementById('agzh-metrics-host');
+        assert.ok(host && host.shadowRoot);
+        const pill = host.shadowRoot.children.find((el) => el.className === 'agzh-pill');
+        const card = host.shadowRoot.children.find((el) => el.className === 'agzh-card');
+        assert.ok(pill);
+        assert.equal(card, undefined);
+
+        const pillText = collectText(pill);
+        assert.equal(pillText, '45.2 tok/s · TTFT 1.2s · 缓存 92.4%');
+        assert.ok(!pillText.includes('上下文'));
 
         // 模拟无关容器（如对话流/代码区）滚动 10 次：不应触发重定位或重建 canvas
         for (let i = 0; i < 10; i++) {

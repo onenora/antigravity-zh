@@ -6,7 +6,7 @@ const { spawnSync } = require('child_process');
 const { parseArgs } = require('node:util');
 const paths = require('../lib/paths');
 const { loadConfig, saveConfig, BRAND_TITLE_MODES, ENGINES } = require('../lib/config');
-const { buildBundle } = require('../lib/bundle');
+const { buildBundle, hookEngineHash } = require('../lib/bundle');
 const service = require('../lib/service');
 const launcher = require('../lib/launcher');
 const app = require('../lib/app');
@@ -43,7 +43,7 @@ Antigravity 简体中文汉化（双引擎零侵入注入，不修改官方应�
   --brand-title <模式>  ${BRAND_TITLE_MODES.join(' | ')}
   --engine <模式>       注入引擎：${ENGINES.join(' | ')}（默认 auto）
   --metrics / --no-metrics  开启或关闭实时遥测胶囊
-  --restart             launch 时若应用正在英文模式下运行，先退出再重启
+  --restart             launch 时若应用已在运行（含汉化运行中），先退出再重启
   --bundle <文件>       i18n extract 使用本地前端 bundle，不连接应用
   --json                i18n check / missing 输出 JSON
 
@@ -106,7 +106,12 @@ async function install({ font, codeFont, brandTitle, engine, metrics }) {
 
     const hookState = app.readHookState();
     if (hookState) {
-        console.log('[完成] 主进程 Hook 运行中，新配置将在数秒内热更新');
+        const expectedHookHash = hookEngineHash(fs.existsSync(paths.MAIN_HOOK_FILE) ? paths.RUNTIME_DIR : paths.ROOT_DIR);
+        if (hookState.hookHash !== expectedHookHash) {
+            console.log('[提示] 主进程 Hook 引擎已更新，请运行 node bin/cli.js launch --restart 以加载新引擎');
+        } else {
+            console.log('[完成] 主进程 Hook 运行中，新配置将在数秒内热更新');
+        }
         return;
     }
     const { reachable } = await probe();
@@ -127,7 +132,7 @@ async function launch({ restart, engine }) {
 
     const hookState = app.readHookState();
     const cdpProbe = hookState ? { reachable: false } : await probe();
-    if (hookState || cdpProbe.reachable) {
+    if (!restart && (hookState || cdpProbe.reachable)) {
         app.activate(info.path);
         console.log('[完成] Antigravity 已处于汉化运行中，已切至前台');
         return;
@@ -223,7 +228,7 @@ async function uninstall() {
         while (Date.now() < deadline) {
             await new Promise((r) => setTimeout(r, 100));
             const cur = app.readHookState();
-            if (!cur || !cur.enabled) break;
+            if (!cur || (!cur.enabled && !cur.metrics)) break;
         }
     }
     service.uninstall();
@@ -374,9 +379,11 @@ async function status() {
     console.log(`[服务] ${!agent.loaded ? (config.engine === 'hook' ? '未安装（纯 Hook 模式无需常驻）' : '未安装') : agent.pid ? `运行中 (pid ${agent.pid})` : '已加载，未运行'}`);
 
     const expected = buildBundle(config).version;
+    const expectedHookHash = hookEngineHash(fs.existsSync(paths.MAIN_HOOK_FILE) ? paths.RUNTIME_DIR : paths.ROOT_DIR);
     const hookState = app.readHookState();
     if (hookState) {
-        console.log(`[引擎] 主进程 Hook (pid ${hookState.pid}，配置=${config.engine})`);
+        const outdatedHint = hookState.hookHash !== expectedHookHash ? '；引擎已更新，请运行 node bin/cli.js launch --restart' : '';
+        console.log(`[引擎] 主进程 Hook (pid ${hookState.pid}，配置=${config.engine}${outdatedHint})`);
         if (!hookState.windows || !hookState.windows.length) {
             console.log('[窗口] 主进程 Hook 就绪（暂无活跃主窗口）');
             return;

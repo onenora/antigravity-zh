@@ -8,6 +8,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { writeFileAtomic, copyFileAtomic } = require('../lib/io');
 const { loadConfig, saveConfig } = require('../lib/config');
+const { hookEngineHash } = require('../lib/bundle');
 const { rotateLog } = require('../lib/log');
 const { readElectronFusesFromFile, readHookState } = require('../lib/app');
 const { deployRuntime } = require('../lib/service');
@@ -40,12 +41,16 @@ describe('core infrastructure', () => {
             fs.writeFileSync(cfgFile, '{broken');
             const fallback = loadConfig(cfgFile);
             assert.equal(fallback.enabled, true);
+            assert.equal(fallback.metrics, true);
             assert.equal(fallback.codeFont, null);
 
-            const saved = saveConfig({ font: 'PingFang SC', codeFont: 'JetBrains Mono' }, cfgFile);
+            const saved = saveConfig({ font: 'PingFang SC', codeFont: 'JetBrains Mono', metrics: false }, cfgFile);
             assert.equal(saved.font, 'PingFang SC');
             assert.equal(saved.codeFont, 'JetBrains Mono');
+            assert.equal(saved.metrics, false);
             assert.equal(loadConfig(cfgFile).codeFont, 'JetBrains Mono');
+            assert.equal(loadConfig(cfgFile).metrics, false);
+            assert.match(hookEngineHash(), /^[0-9a-f]{12}$/);
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }

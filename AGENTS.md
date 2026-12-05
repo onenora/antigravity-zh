@@ -4,7 +4,7 @@
 
 ## 基线
 
-- 以本机安装的 Antigravity 为准，当前基线 **2.37.0**，只向后兼容新版本。
+- 以本机安装的 Antigravity 为准，当前基线 **2.38.0**，只向后兼容新版本。
 - 本项目版本号（`package.json` 的 `version`）跟随 Antigravity 基线版本同步升级，升级词库时一并更新 `package.json`、`AGENTS.md` 与 `README.md` 中的版本号。
 - 原文不在当前版本中的词条视为历史包袱，由 `i18n fmt` 自动移除；不要为旧版本保留词条。
 
@@ -78,9 +78,9 @@ node bin/cli.js i18n check      # 校验，存在 error 时退出码为 1
 runtime/translator.js   匹配引擎（纯函数，倒排索引 + LRU 缓存，浏览器与 Node 共用）
 runtime/i18n.js         DOM 层：文本 / 属性 / 富文本分组、MutationObserver、shadow root
 runtime/font.js         字体样式
-runtime/metrics.js      实时遥测胶囊与悬停遥测详情卡（Shadow DOM + popover="manual"）
+runtime/metrics.js      精简实时遥测胶囊（Shadow DOM）
 runtime/main-hook.js    主引擎：Electron 主进程 Hook（零闪烁注入 + 原生菜单/托盘/弹窗汉化 + 热更新）
-lib/metrics/            decode（Protobuf 增量解码）· compute（会话统计）· source（SQLite WAL 监听）
+lib/metrics/            decode（Protobuf 解码）· compute（本轮指标计算）· source（SQLite WAL 监听）
 lib/i18n/               extract（bundle 文本提取）· catalog（清单生成）· check（校验整理）· store（读写）
 lib/bundle.js           注入载荷构建（buildBundle 汉化与 buildMetricsBundle 遥测胶囊解耦）
 lib/cdp.js              降级引擎：单连接 Browser-level CDP（autoAttach）与目标发现

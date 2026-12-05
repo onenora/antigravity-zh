@@ -5,9 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { decodeGenMetadata, decodeCheckpointStep } = require('../lib/metrics/decode');
-const { createSessionState, applyRecord, toSnapshot } = require('../lib/metrics/compute');
-const { MetricsSource, isSqliteAvailable, extractCascadeId } = require('../lib/metrics');
+const { decodeGenMetadata, computeLastCall, toSnapshot, MetricsSource, isSqliteAvailable, extractCascadeId } = require('../lib/metrics');
 
 // 最小 Protobuf 编码器（仅用于构造测试数据）
 function encodeVarint(value) {
@@ -38,8 +36,6 @@ function buildGenMetadataBlob({
     cacheReadTokens = 800,
     thinkingTokens = 100,
     responseTokens = 200,
-    contextUsed = 5000,
-    contextLimit = 1_000_000,
     ttftSec = 1,
     ttftNanos = 200_000_000,
     streamSec = 4,
@@ -58,7 +54,7 @@ function buildGenMetadataBlob({
     if (includeThinking) usageParts.push(pbVarint(9, thinkingTokens));
     if (includeResponse) usageParts.push(pbVarint(10, responseTokens));
 
-    const ctxWin = Buffer.concat([pbVarint(1, contextUsed), pbVarint(4, contextLimit)]);
+    const ctxWin = Buffer.concat([pbVarint(1, 5000), pbVarint(4, 1_000_000)]);
     const reqInfo = pbBytes(10, ctxWin);
     const ttft = Buffer.concat([pbVarint(1, ttftSec), pbVarint(2, ttftNanos)]);
     const streaming = Buffer.concat([pbVarint(1, streamSec), pbVarint(2, streamNanos)]);
@@ -93,11 +89,8 @@ describe('lib/metrics decode & compute', () => {
         assert.equal(rec.model, 'gemini-2.5-pro');
         assert.equal(rec.usage.thinkingTokens, 100);
         assert.equal(rec.usage.responseTokens, 200);
-        assert.equal(rec.contextUsed, 5000);
-        assert.equal(rec.contextLimit, 1_000_000);
         assert.equal(rec.ttftMs, 900_000);
         assert.equal(rec.streamingMs, 1_200_500);
-        assert.equal(rec.maxStepIdx, 8);
     });
 
     it('tolerates outputTokens differing from thinking + response without flagging incompatible', () => {
@@ -109,48 +102,56 @@ describe('lib/metrics decode & compute', () => {
         assert.equal(rec.usage.responseTokens, 200);
     });
 
-    it('flags out-of-range context limit or truncated protobuf as incompatible', () => {
-        const badLimit = buildGenMetadataBlob({ contextLimit: 100 });
-        assert.equal(decodeGenMetadata(badLimit).incompatible, true);
-        assert.equal(decodeGenMetadata(badLimit).reason, 'context_limit_out_of_range');
+    it('flags out-of-range duration or truncated protobuf as incompatible', () => {
+        const badDuration = buildGenMetadataBlob({ ttftSec: 100_000 });
+        assert.equal(decodeGenMetadata(badDuration).incompatible, true);
+        assert.equal(decodeGenMetadata(badDuration).reason, 'duration_out_of_range');
 
         const truncated = Buffer.from([0x0a, 0x20, 0x01, 0x02]);
         assert.equal(decodeGenMetadata(truncated).incompatible, true);
     });
 
-    it('decodes checkpoint step metadata and summary byte length', () => {
-        const meta = pbBytes(20, pbVarint(3, 17));
-        const payload = pbBytes(30, pbBytes(5, 'x'.repeat(2048)));
-        const cp = decodeCheckpointStep(meta, payload);
-        assert.equal(cp.cpMetaIdx, 17);
-        assert.equal(cp.summaryBytes, 2048);
-    });
+    it('computes streamlined last-call snapshot without context or cumulative session fields', () => {
+        const rec = decodeGenMetadata(buildGenMetadataBlob({
+            model: 'gemini-3-pro',
+            inputTokens: 200,
+            cacheWriteTokens: 0,
+            cacheReadTokens: 1800,
+            outputTokens: 520,
+            thinkingTokens: 120,
+            responseTokens: 400,
+            ttftSec: 1,
+            ttftNanos: 0,
+            streamSec: 4,
+            streamNanos: 0,
+        }));
+        const lc = computeLastCall(rec);
+        assert.equal(lc.tokPerSec, 104);
+        assert.equal(lc.streamTokPerSec, 100);
+        assert.equal(lc.cacheHitRate, 0.9);
 
-    it('accumulates session metrics accurately', () => {
-        const state = createSessionState();
-        applyRecord(state, decodeGenMetadata(buildGenMetadataBlob({ outputTokens: 300, responseTokens: 200, streamSec: 2, ttftSec: 1, ttftNanos: 0 })));
-        const snap = toSnapshot(state, { cascadeId: 'abc' });
+        const snap = toSnapshot(rec, { cascadeId: 'cid-1' });
         assert.equal(snap.status, 'ready');
-        assert.equal(snap.calls, 1);
-        assert.equal(snap.lastCall.tokPerSec, 100);
-        assert.equal(snap.lastCall.streamTokPerSec, 100);
-        assert.equal(snap.lastCall.cacheHitRate, 800 / 2000);
+        assert.equal(snap.model, 'gemini-3-pro');
+        assert.equal(snap.lastCall.outputTokens, 520);
+        assert.equal('contextUsed' in snap, false);
+        assert.equal('session' in snap, false);
+        assert.equal('compact' in snap, false);
     });
 });
 
-describe('lib/metrics/source MetricsSource', { skip: !isSqliteAvailable() }, () => {
+describe('lib/metrics MetricsSource (SQLite)', { skip: !isSqliteAvailable() }, () => {
     const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 
     function createConvDb(dbPath) {
         const db = new DatabaseSync(dbPath);
         db.exec(`
             CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
-            CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB);
         `);
         return db;
     }
 
-    it('supports incremental reads, in-place last-row updates, rewind, and prevents untracked leaks', async () => {
+    it('reads latest turn, handles in-place updates, trailing empty rows, rewind, and prevents untracked leaks', async () => {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agzh-metrics-'));
         const cid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
         const otherCid = '11111111-2222-3333-4444-555555555555';
@@ -184,38 +185,37 @@ describe('lib/metrics/source MetricsSource', { skip: !isSqliteAvailable() }, () 
             const db = createConvDb(dbPath);
             db.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(0, buildGenMetadataBlob({ outputTokens: 100, responseTokens: 100, includeThinking: false }));
             const s1 = source.refresh(cid);
-            assert.equal(s1.calls, 1);
-            assert.equal(s1.session.outputTokens, 100);
+            assert.equal(s1.status, 'ready');
+            assert.equal(s1.lastCall.outputTokens, 100);
 
-            // 原地更新最后一条（长度改变，如流式完成后补齐字段）：不应重复累加 calls
+            // 原地更新最后一条
             const updatedBlob = buildGenMetadataBlob({ outputTokens: 250, responseTokens: 200, thinkingTokens: 50, model: 'gemini-2.5-pro-updated' });
             db.prepare('UPDATE gen_metadata SET data = ? WHERE idx = 0').run(updatedBlob);
-            // 强制变动 mtime/size 以触发刷新
+            source.sessions.get(cid).fileSig = '';
             const s2 = source.refresh(cid);
-            assert.equal(s2.calls, 1);
-            assert.equal(s2.session.outputTokens, 250);
+            assert.equal(s2.model, 'gemini-2.5-pro-updated');
+            assert.equal(s2.lastCall.outputTokens, 250);
 
             // 追加第 1 条
             db.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(1, buildGenMetadataBlob({ outputTokens: 150, responseTokens: 150, includeThinking: false }));
-            const s3 = source.refresh(cid);
-            assert.equal(s3.calls, 2);
-            assert.equal(s3.session.outputTokens, 400);
-
-            // 压缩完成检查点（step_type=23, status=3, step idx > lastMaxStepIdx=8）
-            db.prepare('INSERT INTO steps (idx, step_type, status, metadata, step_payload) VALUES (?, ?, ?, ?, ?)')
-                .run(20, 23, 3, pbBytes(20, pbVarint(3, 2)), pbBytes(30, pbBytes(5, 'a'.repeat(2048))));
-            // 清除文件签名缓存以模拟 WAL 变动后立即读取
             source.sessions.get(cid).fileSig = '';
-            const s4 = source.refresh(cid);
-            assert.equal(s4.compact.pending, true);
-            assert.equal(s4.compact.summaryKb, 2);
+            const s3 = source.refresh(cid);
+            assert.equal(s3.lastCall.outputTokens, 150);
 
-            // 回滚 rewind（删除 idx=1）应重置并准确重算
-            db.prepare('DELETE FROM gen_metadata WHERE idx = 1').run();
+            // 末尾存在空记录时应回退展示前一条有效记录，不闪烁为 waiting
+            db.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(2, Buffer.alloc(0));
+            source.sessions.get(cid).fileSig = '';
+            const prevCount = snapshots.length;
+            const s4 = source.refresh(cid);
+            assert.equal(s4.lastCall.outputTokens, 150);
+            assert.equal(snapshots.length, prevCount);
+
+            // 回滚 rewind（删除 idx >= 1）应准确回到 idx=0
+            db.prepare('DELETE FROM gen_metadata WHERE idx >= 1').run();
             source.sessions.get(cid).fileSig = '';
             const s5 = source.refresh(cid);
-            assert.equal(s5.calls, 1);
-            assert.equal(s5.session.outputTokens, 250);
+            assert.equal(s5.model, 'gemini-2.5-pro-updated');
+            assert.equal(s5.lastCall.outputTokens, 250);
 
             db.close();
         } finally {

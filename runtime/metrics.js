@@ -5,20 +5,6 @@ const ANCHOR_SELECTORS = [
     'textarea'
 ];
 
-const fmtNum = (n) => {
-    if (n === null || n === undefined || !Number.isFinite(n)) return '—';
-    const abs = Math.abs(n);
-    if (abs >= 1_000_000) return `${(n / 1_000_000).toFixed(2).replace(/\.00$/, '')}M`;
-    if (abs >= 10_000) return `${Math.round(n / 1000)}k`;
-    if (abs >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
-    return String(Math.round(n));
-};
-
-const fmtExact = (n) => {
-    if (n === null || n === undefined || !Number.isFinite(n)) return '—';
-    return Math.round(n).toLocaleString('en-US');
-};
-
 const fmtMs = (ms) => {
     if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
     if (ms >= 1000) return `${(ms / 1000).toFixed(1).replace(/\.0$/, '')}s`;
@@ -174,8 +160,6 @@ function detectTheme(target, gapInfo) {
                 dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
             }
 
-            // 外层 p-px bg-card-border 常为卡片描边色
-            const borderC = firstBgColor([target], 0.08);
             const sampleFg = leftEl ? parseRgba(getComputedStyle(leftEl).color) : null;
             const mainFg = parseRgba(getComputedStyle(target || document.body).color)
                 || (document.body ? parseRgba(getComputedStyle(document.body).color) : null);
@@ -192,23 +176,11 @@ function detectTheme(target, gapInfo) {
             }
             if (accentC) cachedAccent = `rgb(${accentC.r}, ${accentC.g}, ${accentC.b})`;
 
-            const cardBg = bg
-                ? `rgba(${bg.r}, ${bg.g}, ${bg.b}, 0.97)`
-                : (dark ? 'rgba(24, 27, 35, 0.97)' : 'rgba(255, 255, 255, 0.98)');
-            const cardBorder = borderC && borderC !== surfaceBg
-                ? `rgba(${borderC.r}, ${borderC.g}, ${borderC.b}, ${Math.max(0.35, Math.min(0.9, borderC.a))})`
-                : (dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.14)');
-
             const fgC = sampleFg || mainFg;
-            const cardFgC = mainFg || sampleFg;
             return {
                 dark,
                 fg: fgC ? `rgba(${fgC.r}, ${fgC.g}, ${fgC.b}, 0.78)` : (dark ? 'rgba(216, 222, 234, 0.76)' : 'rgba(55, 65, 81, 0.82)'),
-                fgHover: fgC ? `rgba(${fgC.r}, ${fgC.g}, ${fgC.b}, 0.98)` : (dark ? 'rgba(244, 247, 252, 0.98)' : 'rgba(17, 24, 39, 0.98)'),
                 divider: fgC ? `rgba(${fgC.r}, ${fgC.g}, ${fgC.b}, 0.22)` : (dark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(15, 23, 42, 0.18)'),
-                cardBg,
-                cardFg: cardFgC ? `rgba(${cardFgC.r}, ${cardFgC.g}, ${cardFgC.b}, 0.95)` : (dark ? 'rgba(235, 238, 245, 0.95)' : 'rgba(20, 24, 34, 0.94)'),
-                cardBorder,
                 pillBg: bg ? `rgba(${bg.r}, ${bg.g}, ${bg.b}, 0.92)` : (dark ? 'rgba(24, 26, 32, 0.9)' : 'rgba(250, 251, 254, 0.94)'),
                 accent: cachedAccent || '#34d399',
             };
@@ -217,11 +189,7 @@ function detectTheme(target, gapInfo) {
     return {
         dark,
         fg: dark ? 'rgba(216, 222, 234, 0.76)' : 'rgba(55, 65, 81, 0.82)',
-        fgHover: dark ? 'rgba(244, 247, 252, 0.98)' : 'rgba(17, 24, 39, 0.98)',
         divider: dark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(15, 23, 42, 0.18)',
-        cardBg: dark ? 'rgba(24, 27, 35, 0.97)' : 'rgba(255, 255, 255, 0.98)',
-        cardFg: dark ? 'rgba(235, 238, 245, 0.95)' : 'rgba(20, 24, 34, 0.94)',
-        cardBorder: dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.14)',
         pillBg: dark ? 'rgba(24, 26, 32, 0.9)' : 'rgba(250, 251, 254, 0.94)',
         accent: cachedAccent || '#34d399',
     };
@@ -241,9 +209,6 @@ const lastCssVars = Object.create(null);
 let lastPosKey = '';
 let rafId = 0;
 let pollTimer = null;
-let closeTimer = null;
-let pinned = false;
-let hovering = false;
 
 const host = document.createElement('div');
 host.id = 'agzh-metrics-host';
@@ -258,27 +223,19 @@ style.textContent = `
   --agzh-font: ${DEFAULT_FONT_STACK};
   font-family: var(--agzh-font);
   --agzh-fg: rgba(216, 222, 234, 0.78);
-  --agzh-fg-hover: rgba(244, 247, 252, 0.98);
   --agzh-divider: rgba(255, 255, 255, 0.18);
   --agzh-pill-bg: rgba(24, 26, 32, 0.9);
   --agzh-pill-border: rgba(255, 255, 255, 0.14);
-  --agzh-card-bg: rgba(24, 27, 35, 0.97);
-  --agzh-card-fg: rgba(235, 238, 245, 0.95);
-  --agzh-card-border: rgba(255, 255, 255, 0.14);
   --agzh-accent: #34d399;
 }
 :host([data-theme="light"]) {
   --agzh-fg: rgba(55, 65, 81, 0.82);
-  --agzh-fg-hover: rgba(17, 24, 39, 0.98);
   --agzh-divider: rgba(15, 23, 42, 0.18);
   --agzh-pill-bg: rgba(250, 251, 254, 0.94);
   --agzh-pill-border: rgba(15, 23, 42, 0.14);
-  --agzh-card-bg: rgba(255, 255, 255, 0.98);
-  --agzh-card-fg: rgba(20, 24, 34, 0.94);
-  --agzh-card-border: rgba(15, 23, 42, 0.14);
 }
 .agzh-pill {
-  pointer-events: auto;
+  pointer-events: none;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -292,7 +249,6 @@ style.textContent = `
   line-height: 16px;
   font-weight: 450;
   font-variant-numeric: tabular-nums;
-  cursor: default;
   user-select: none;
   box-sizing: border-box;
   border: 0;
@@ -302,11 +258,6 @@ style.textContent = `
   padding: 2px 6px 2px 10px;
   border-left: 1px solid var(--agzh-divider);
   border-radius: 0;
-  transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
-}
-.agzh-pill:hover,
-.agzh-pill[data-open="true"] {
-  color: var(--agzh-fg-hover);
 }
 .agzh-pill[data-mode="floating"] {
   padding: 3px 9px;
@@ -324,185 +275,20 @@ style.textContent = `
   flex-shrink: 0;
 }
 .agzh-pill[data-level="warn"] .agzh-dot { background: #fbbf24; }
-.agzh-pill[data-level="danger"] .agzh-dot { background: #f87171; }
 .agzh-pill[data-level="muted"] .agzh-dot { background: #9ca3af; }
 .agzh-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.agzh-card {
-  position: fixed;
-  margin: 0;
-  padding: 10px 12px;
-  width: 288px;
-  border-radius: 10px;
-  font-family: var(--agzh-font);
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--agzh-card-fg);
-  background: var(--agzh-card-bg);
-  border: 1px solid var(--agzh-card-border);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  display: none;
-  box-sizing: border-box;
-  pointer-events: auto;
-}
-.agzh-card[data-visible="true"] { display: block; }
-:host([data-theme="light"]) .agzh-card {
-  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
-}
-.agzh-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid rgba(128, 138, 160, 0.22);
-}
-.agzh-title { font-weight: 600; font-size: 12px; }
-.agzh-badge {
-  font-size: 10.5px;
-  opacity: 0.78;
-  max-width: 170px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.agzh-section { margin-top: 8px; }
-.agzh-sec-label {
-  font-size: 10.5px;
-  font-weight: 600;
-  opacity: 0.65;
-  margin-bottom: 4px;
-}
-.agzh-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
-  margin: 2px 0;
-}
-.agzh-k { opacity: 0.76; }
-.agzh-v {
-  font-variant-numeric: tabular-nums;
-  font-weight: 500;
-  text-align: right;
-}
-.agzh-bar {
-  display: flex;
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(128, 138, 160, 0.22);
-  overflow: hidden;
-  margin: 5px 0 4px;
-}
-.agzh-bar-seg {
-  height: 100%;
-  transition: width 180ms ease;
-}
-.agzh-bar-seg + .agzh-bar-seg {
-  box-shadow: inset 1px 0 0 rgba(0, 0, 0, 0.18);
-}
-.agzh-bar-seg[data-kind="in"],
-.agzh-leg-dot[data-kind="in"] { background: #38bdf8; }
-.agzh-bar-seg[data-kind="cw"],
-.agzh-leg-dot[data-kind="cw"] { background: #f59e0b; }
-.agzh-bar-seg[data-kind="cr"],
-.agzh-leg-dot[data-kind="cr"] { background: var(--agzh-accent); }
-.agzh-bar-seg[data-kind="compact"] { background: #34d399; }
-.agzh-bar-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: var(--agzh-accent);
-  transition: width 180ms ease;
-}
-.agzh-bar-fill[data-level="warn"] { background: #fbbf24; }
-.agzh-bar-fill[data-level="danger"] { background: #f87171; }
-.agzh-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 3px 8px;
-  font-size: 10px;
-  opacity: 0.78;
-  font-variant-numeric: tabular-nums;
-}
-.agzh-leg-group {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.agzh-leg {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-.agzh-leg-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.agzh-leg-dot[data-kind="rem"] {
-  background: transparent;
-  border: 1px solid rgba(128, 138, 160, 0.6);
-  box-sizing: border-box;
-}
-.agzh-sec-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-.agzh-sec-head .agzh-sec-label { margin-bottom: 0; }
-.agzh-compact-tag {
-  font-size: 10px;
-  font-weight: 500;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(52, 211, 153, 0.16);
-  color: #34d399;
-}
-.agzh-compact-tag[data-state="compacting"] {
-  background: rgba(251, 191, 36, 0.18);
-  color: #fbbf24;
-}
-:host([data-theme="light"]) .agzh-compact-tag { color: #059669; }
-:host([data-theme="light"]) .agzh-compact-tag[data-state="compacting"] { color: #d97706; }
-.agzh-compact-note {
-  font-size: 10px;
-  opacity: 0.72;
-  margin-top: 2px;
-}
-.agzh-note {
-  margin-top: 7px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(128, 138, 160, 0.18);
-  font-size: 10.5px;
-  opacity: 0.72;
-}
 `;
 
-const pill = document.createElement('button');
-pill.type = 'button';
+const pill = document.createElement('div');
 pill.className = 'agzh-pill';
 pill.setAttribute('translate', 'no');
 
-const card = document.createElement('div');
-card.className = 'agzh-card';
-card.setAttribute('translate', 'no');
-try { card.setAttribute('popover', 'manual'); } catch {}
-
 shadow.appendChild(style);
 shadow.appendChild(pill);
-shadow.appendChild(card);
 
 function mountHost() {
     const parent = document.body || document.documentElement;
@@ -627,11 +413,7 @@ function applyThemeIfNeeded(target, gapInfo) {
     }
     setHostVar('--agzh-font', resolveFontStack(target, leftEl));
     setHostVar('--agzh-fg', theme.fg);
-    setHostVar('--agzh-fg-hover', theme.fgHover);
     setHostVar('--agzh-divider', theme.divider);
-    setHostVar('--agzh-card-bg', theme.cardBg);
-    setHostVar('--agzh-card-fg', theme.cardFg);
-    setHostVar('--agzh-card-border', theme.cardBorder);
     setHostVar('--agzh-pill-bg', theme.pillBg);
     setHostVar('--agzh-accent', theme.accent);
 }
@@ -640,20 +422,17 @@ function updatePosition() {
     rafId = 0;
     if (document.hidden) {
         if (host.style.display !== 'none') host.style.display = 'none';
-        hideCard();
         return;
     }
     mountHost();
     const target = ensureAnchor();
     if (!target) {
         if (host.style.display !== 'none') host.style.display = 'none';
-        hideCard();
         return;
     }
     const r = target.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) {
         if (host.style.display !== 'none') host.style.display = 'none';
-        hideCard();
         return;
     }
 
@@ -693,74 +472,11 @@ function updatePosition() {
             host.style.maxWidth = `${maxWidthPx}px`;
         }
     }
-
-    if (card.getAttribute('data-visible') === 'true') {
-        positionCard();
-    }
 }
 
 function schedulePosition() {
     if (rafId) return;
     rafId = requestAnimationFrame(updatePosition);
-}
-
-function positionCard() {
-    const pr = pill.getBoundingClientRect();
-    if (!pr || pr.width <= 0) return;
-    const cardW = 288;
-    const estH = card.offsetHeight || 230;
-    const gap = 8;
-    let left = pr.left;
-    left = Math.max(8, Math.min(left, window.innerWidth - cardW - 8));
-    let top = pr.top - estH - gap;
-    if (top < 8) {
-        top = Math.min(window.innerHeight - estH - 8, pr.bottom + gap);
-    }
-    card.style.left = `${Math.round(left)}px`;
-    card.style.top = `${Math.round(Math.max(8, top))}px`;
-}
-
-function showCard() {
-    if (closeTimer) {
-        clearTimeout(closeTimer);
-        closeTimer = null;
-    }
-    renderCard();
-    card.setAttribute('data-visible', 'true');
-    pill.setAttribute('data-open', 'true');
-    try {
-        if (typeof card.showPopover === 'function' && !card.matches(':popover-open')) {
-            card.showPopover();
-        }
-    } catch {}
-    positionCard();
-}
-
-function hideCard() {
-    pinned = false;
-    card.setAttribute('data-visible', 'false');
-    pill.setAttribute('data-open', 'false');
-    try {
-        if (typeof card.hidePopover === 'function' && card.matches(':popover-open')) {
-            card.hidePopover();
-        }
-    } catch {}
-}
-
-function scheduleClose() {
-    if (pinned) return;
-    if (closeTimer) clearTimeout(closeTimer);
-    closeTimer = setTimeout(() => {
-        closeTimer = null;
-        if (!hovering && !pinned) hideCard();
-    }, 150);
-}
-
-function ctxLevel(pct) {
-    if (pct === null || pct === undefined) return 'muted';
-    if (pct >= 95) return 'danger';
-    if (pct >= 75) return 'warn';
-    return 'ok';
 }
 
 function clearEl(el) {
@@ -774,70 +490,15 @@ function makeSpan(text, cls) {
     return s;
 }
 
-function makeRow(label, value) {
-    const row = document.createElement('div');
-    row.className = 'agzh-row';
-    row.appendChild(makeSpan(label, 'agzh-k'));
-    row.appendChild(makeSpan(value, 'agzh-v'));
-    return row;
-}
-
-function makeLeg(kind, text) {
-    const leg = document.createElement('span');
-    leg.className = 'agzh-leg';
-    const dot = document.createElement('span');
-    dot.className = 'agzh-leg-dot';
-    dot.setAttribute('data-kind', kind);
-    leg.appendChild(dot);
-    leg.appendChild(makeSpan(text));
-    return leg;
-}
-
-function computeBarSegments(totalPct, items) {
-    const positive = items.filter((it) => it.val > 0);
-    const sum = positive.reduce((acc, it) => acc + it.val, 0);
-    if (sum <= 0 || totalPct <= 0) return [];
-    const minPct = 1.5;
-    const raw = positive.map((it) => ({
-        kind: it.kind,
-        pct: (it.val / sum) * totalPct,
-    }));
-    if (raw.length > 1 && totalPct > minPct * raw.length) {
-        let deficit = 0;
-        let flex = 0;
-        for (const r of raw) {
-            if (r.pct < minPct) {
-                deficit += minPct - r.pct;
-                r.pct = minPct;
-            } else {
-                flex += r.pct - minPct;
-            }
-        }
-        if (deficit > 0 && flex > 0) {
-            const ratio = Math.min(1, deficit / flex);
-            for (const r of raw) {
-                if (r.pct > minPct) r.pct -= (r.pct - minPct) * ratio;
-            }
-        }
-    }
-    return raw;
-}
-
 function renderPill() {
     clearEl(pill);
     const dot = document.createElement('span');
     dot.className = 'agzh-dot';
     pill.appendChild(dot);
 
-    const compact = snapshot && snapshot.compact;
     if (!snapshot || snapshot.status === 'waiting') {
-        if (compact && compact.compacting) {
-            pill.setAttribute('data-level', 'warn');
-            pill.appendChild(makeSpan('上下文压缩中...', 'agzh-text'));
-            return;
-        }
         pill.setAttribute('data-level', 'muted');
-        pill.appendChild(makeSpan('遥测 · 等待首轮响应', 'agzh-text'));
+        pill.appendChild(makeSpan('遥测 · 等待响应', 'agzh-text'));
         return;
     }
     if (snapshot.status === 'unavailable') {
@@ -851,28 +512,15 @@ function renderPill() {
         return;
     }
 
-    const level = (compact && compact.compacting)
-        ? 'warn'
-        : (compact && compact.pending)
-            ? 'ok'
-            : ctxLevel(snapshot.contextPct);
-    pill.setAttribute('data-level', level);
+    pill.setAttribute('data-level', 'ok');
 
     const parts = [];
     const lc = snapshot.lastCall;
-    if (compact && compact.compacting) {
-        parts.push('压缩中...');
-    }
     if (lc && lc.tokPerSec !== null) {
         parts.push(fmtRate(lc.tokPerSec));
     }
     if (lc && lc.ttftMs !== null) {
         parts.push(`TTFT ${fmtMs(lc.ttftMs)}`);
-    }
-    if (compact && compact.pending) {
-        parts.push(compact.summaryKb > 0 ? `上下文已压缩 (${compact.summaryKb} KB)` : '上下文已压缩');
-    } else if (snapshot.contextLimit) {
-        parts.push(`上下文 ${fmtNum(snapshot.contextUsed)}/${fmtNum(snapshot.contextLimit)} (${Math.round(snapshot.contextPct || 0)}%)`);
     }
     if (lc && lc.cacheHitRate !== null) {
         parts.push(`缓存 ${fmtPct(lc.cacheHitRate)}`);
@@ -880,188 +528,13 @@ function renderPill() {
     pill.appendChild(makeSpan(parts.length ? parts.join(' · ') : '遥测就绪', 'agzh-text'));
 }
 
-function renderCard() {
-    clearEl(card);
-    const head = document.createElement('div');
-    head.className = 'agzh-head';
-    head.appendChild(makeSpan('实时遥测', 'agzh-title'));
-    const badgeText = snapshot && snapshot.model
-        ? `${snapshot.model}${snapshot.calls ? ` · ${snapshot.calls} 轮` : ''}`
-        : (snapshot && snapshot.calls ? `累计 ${snapshot.calls} 轮` : '未开始');
-    head.appendChild(makeSpan(badgeText, 'agzh-badge'));
-    card.appendChild(head);
-
-    const compact = snapshot && snapshot.compact;
-
-    if (!snapshot || snapshot.status === 'waiting') {
-        card.appendChild(makeRow('状态', compact && compact.compacting ? '正在压缩上下文...' : '等待当前对话产生模型调用'));
-        const note = document.createElement('div');
-        note.className = 'agzh-note';
-        note.textContent = '仅在本机读取会话增量遥测，不解析提示词原文。';
-        card.appendChild(note);
-        return;
-    }
-    if (snapshot.status === 'unavailable') {
-        card.appendChild(makeRow('状态', '运行环境缺少 node:sqlite'));
-        const note = document.createElement('div');
-        note.className = 'agzh-note';
-        note.textContent = '建议升级 Node >= 22.13 或使用 Hook 模式启动。';
-        card.appendChild(note);
-        return;
-    }
-    if (snapshot.status === 'incompatible') {
-        card.appendChild(makeRow('状态', '数据结构已变更'));
-        card.appendChild(makeRow('校验原因', snapshot.reason || 'decode_error'));
-        return;
-    }
-
-    const lc = snapshot.lastCall;
-    const ctxSec = document.createElement('div');
-    ctxSec.className = 'agzh-section';
-    const ctxHead = document.createElement('div');
-    ctxHead.className = 'agzh-sec-head';
-    ctxHead.appendChild(makeSpan('上下文压缩水位', 'agzh-sec-label'));
-    if (compact && compact.compacting) {
-        const tag = makeSpan('压缩中...', 'agzh-compact-tag');
-        tag.setAttribute('data-state', 'compacting');
-        ctxHead.appendChild(tag);
-    } else if (compact && compact.pending) {
-        ctxHead.appendChild(makeSpan(compact.summaryKb > 0 ? `已压缩 · 摘要 ${compact.summaryKb} KB` : '已压缩', 'agzh-compact-tag'));
-    }
-    ctxSec.appendChild(ctxHead);
-
-    if (compact && compact.pending) {
-        ctxSec.appendChild(makeRow('当前状态', compact.summaryKb > 0 ? `已完成压缩（摘要 ${compact.summaryKb} KB）` : '已完成压缩'));
-        const bar = document.createElement('div');
-        bar.className = 'agzh-bar';
-        const seg = document.createElement('div');
-        seg.className = 'agzh-bar-seg';
-        seg.setAttribute('data-kind', 'compact');
-        seg.style.width = '8%';
-        bar.appendChild(seg);
-        ctxSec.appendChild(bar);
-        if (snapshot.contextLimit) {
-            const note = document.createElement('div');
-            note.className = 'agzh-compact-note';
-            note.textContent = `压缩前 ${fmtExact(snapshot.contextUsed)} / ${fmtExact(snapshot.contextLimit)} (${fmtPct((snapshot.contextPct || 0) / 100)}) · 下轮调用后刷新水位`;
-            ctxSec.appendChild(note);
-        }
-    } else {
-        const ctxStr = snapshot.contextLimit
-            ? `${fmtExact(snapshot.contextUsed)} / ${fmtExact(snapshot.contextLimit)} (${fmtPct((snapshot.contextPct || 0) / 100)})`
-            : '—';
-        ctxSec.appendChild(makeRow('已用 / 上限', ctxStr));
-        if (snapshot.contextLimit) {
-            const filledPct = Math.max(2, Math.min(100, snapshot.contextPct || 0));
-            const bar = document.createElement('div');
-            bar.className = 'agzh-bar';
-            const segs = lc ? computeBarSegments(filledPct, [
-                { kind: 'in', val: lc.inputUncached },
-                { kind: 'cw', val: lc.cacheWrite },
-                { kind: 'cr', val: lc.cacheRead },
-            ]) : [];
-            if (segs.length > 0) {
-                for (const s of segs) {
-                    const seg = document.createElement('div');
-                    seg.className = 'agzh-bar-seg';
-                    seg.setAttribute('data-kind', s.kind);
-                    seg.style.width = `${s.pct.toFixed(2)}%`;
-                    bar.appendChild(seg);
-                }
-            } else {
-                const fill = document.createElement('div');
-                fill.className = 'agzh-bar-fill';
-                fill.setAttribute('data-level', ctxLevel(snapshot.contextPct));
-                fill.style.width = `${filledPct}%`;
-                bar.appendChild(fill);
-            }
-            ctxSec.appendChild(bar);
-
-            if (lc) {
-                const legend = document.createElement('div');
-                legend.className = 'agzh-legend';
-                const leftGrp = document.createElement('span');
-                leftGrp.className = 'agzh-leg-group';
-                leftGrp.appendChild(makeLeg('in', `新增 ${fmtNum(lc.inputUncached)}`));
-                if (lc.cacheWrite > 0) {
-                    leftGrp.appendChild(makeLeg('cw', `写缓存 ${fmtNum(lc.cacheWrite)}`));
-                }
-                leftGrp.appendChild(makeLeg('cr', `缓存 ${fmtNum(lc.cacheRead)}`));
-                legend.appendChild(leftGrp);
-                const remain = Math.max(0, snapshot.contextLimit - (snapshot.contextUsed || 0));
-                legend.appendChild(makeLeg('rem', `余 ${fmtNum(remain)}`));
-                ctxSec.appendChild(legend);
-            }
-        }
-    }
-    card.appendChild(ctxSec);
-
-    if (lc) {
-        const turnSec = document.createElement('div');
-        turnSec.className = 'agzh-section';
-        turnSec.appendChild(makeSpan('本轮调用', 'agzh-sec-label'));
-        turnSec.appendChild(makeRow('端到端速率', fmtRate(lc.tokPerSec)));
-        turnSec.appendChild(makeRow('纯流式速率', fmtRate(lc.streamTokPerSec)));
-        turnSec.appendChild(makeRow('首字延迟 (TTFT)', fmtMs(lc.ttftMs)));
-        const splitStr = `思考 ${lc.thinkingTokens !== null ? fmtExact(lc.thinkingTokens) : '—'} / 正文 ${fmtExact(lc.responseTokens)}`;
-        turnSec.appendChild(makeRow('输出拆分', splitStr));
-        turnSec.appendChild(makeRow('本轮缓存命中', fmtPct(lc.cacheHitRate)));
-        card.appendChild(turnSec);
-    }
-
-    const ses = snapshot.session;
-    if (ses && ses.calls > 0) {
-        const sesSec = document.createElement('div');
-        sesSec.className = 'agzh-section';
-        sesSec.appendChild(makeSpan('会话累计', 'agzh-sec-label'));
-        const outStr = ses.thinkingTokens !== null
-            ? `${fmtExact(ses.outputTokens)} (思考 ${fmtExact(ses.thinkingTokens)} / 正文 ${fmtExact(ses.responseTokens)})`
-            : fmtExact(ses.outputTokens);
-        sesSec.appendChild(makeRow('累计输出', outStr));
-        sesSec.appendChild(makeRow('加权缓存命中', fmtPct(snapshot.sessionCacheHitRate)));
-        sesSec.appendChild(makeRow('累计总输入', fmtExact(ses.totalInputTokens)));
-        card.appendChild(sesSec);
-    }
-}
-
 function renderAll() {
     renderPill();
-    if (card.getAttribute('data-visible') === 'true') {
-        renderCard();
-    }
     schedulePosition();
 }
 
-const onPillEnter = () => {
-    hovering = true;
-    showCard();
-};
-const onPillLeave = () => {
-    hovering = false;
-    scheduleClose();
-};
-const onCardEnter = () => {
-    hovering = true;
-    if (closeTimer) {
-        clearTimeout(closeTimer);
-        closeTimer = null;
-    }
-};
-const onCardLeave = () => {
-    hovering = false;
-    scheduleClose();
-};
-const onPillClick = (e) => {
-    e.stopPropagation();
-    pinned = !pinned;
-    if (pinned) showCard();
-    else hideCard();
-};
-const onDocClick = (e) => {
+const onDocClick = () => {
     if (!anchor || !anchor.isConnected) schedulePosition();
-    if (!pinned) return;
-    if (e.composedPath && e.composedPath().includes(host)) return;
-    hideCard();
 };
 const onScroll = (e) => {
     // 跳过与输入栏无关的内部滚动（对话流、Monaco 编辑器、终端），避免每帧触发布局重排
@@ -1075,21 +548,8 @@ const markThemeDirty = () => {
     cachedAccent = null;
     schedulePosition();
 };
-const onKeyDown = (e) => {
-    if (e.key === 'Escape' && (pinned || card.getAttribute('data-visible') === 'true')) {
-        hideCard();
-    }
-};
 
-pill.addEventListener('mouseenter', onPillEnter);
-pill.addEventListener('mouseleave', onPillLeave);
-pill.addEventListener('focus', onPillEnter);
-pill.addEventListener('blur', onPillLeave);
-pill.addEventListener('click', onPillClick);
-card.addEventListener('mouseenter', onCardEnter);
-card.addEventListener('mouseleave', onCardLeave);
 document.addEventListener('click', onDocClick, true);
-document.addEventListener('keydown', onKeyDown, true);
 window.addEventListener('resize', schedulePosition);
 document.addEventListener('scroll', onScroll, true);
 document.addEventListener('visibilitychange', schedulePosition);
@@ -1127,7 +587,6 @@ renderAll();
 AGZH_ONTEARDOWN(() => {
     if (rafId) cancelAnimationFrame(rafId);
     if (pollTimer) clearInterval(pollTimer);
-    if (closeTimer) clearTimeout(closeTimer);
     if (resizeObserver) {
         try { resizeObserver.disconnect(); } catch {}
     }
@@ -1138,11 +597,9 @@ AGZH_ONTEARDOWN(() => {
         try { colorSchemeQuery.removeEventListener('change', markThemeDirty); } catch {}
     }
     document.removeEventListener('click', onDocClick, true);
-    document.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('resize', schedulePosition);
     document.removeEventListener('scroll', onScroll, true);
     document.removeEventListener('visibilitychange', schedulePosition);
-    hideCard();
     host.remove();
 });
 })();

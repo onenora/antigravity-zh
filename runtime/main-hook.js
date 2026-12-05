@@ -45,16 +45,17 @@ globalThis.__agzhMainHooked = true;
 const paths = require('../lib/paths');
 const { loadConfig } = require('../lib/config');
 const { writeFileAtomic } = require('../lib/io');
-const { buildBundle, buildMetricsBundle, buildMetricsUpdateScript, sourcesSignature } = require('../lib/bundle');
+const { buildBundle, buildMetricsBundle, buildMetricsUpdateScript, sourcesSignature, hookEngineHash } = require('../lib/bundle');
 const { loadNativeMessages } = require('../lib/i18n/store');
 const { appendLog } = require('../lib/log');
-const { MetricsSource, extractCascadeId, createSessionState, toSnapshot } = require('../lib/metrics');
+const { MetricsSource, extractCascadeId, toSnapshot } = require('../lib/metrics');
 const { createTranslator } = require('./translator');
 
 const APP_URL_RE = /^https:\/\/127\.0\.0\.1:\d+\//;
 const SWARM_URL_RE = /^plugin:\/\/swarm--/i;
 const RELOAD_DEBOUNCE_MS = 300;
 const startedAt = new Date().toISOString();
+const hookHash = hookEngineHash();
 
 const state = {
     config: null,
@@ -138,7 +139,7 @@ function getTrackedCascadeIds() {
 }
 
 function getMetricsSnapshotForCascade(cascadeId) {
-    if (!cascadeId) return toSnapshot(createSessionState(), { status: 'waiting' });
+    if (!cascadeId) return toSnapshot(null, { status: 'waiting' });
     if (!metricsSource) return null;
     return metricsSource.getCachedSnapshot(cascadeId) || metricsSource.refresh(cascadeId);
 }
@@ -201,6 +202,7 @@ function writeRuntimeState() {
         writeFileAtomic(paths.RUNTIME_STATE_FILE, JSON.stringify({
             engine: 'hook',
             pid: process.pid,
+            hookHash,
             version: state.bundle ? state.bundle.version : null,
             enabled: Boolean(state.config && state.config.enabled),
             metrics: Boolean(state.config && state.config.metrics),

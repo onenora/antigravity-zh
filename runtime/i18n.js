@@ -28,6 +28,7 @@
         '[data-testid="automation-instructions-markdown"]', '[data-testid="lsp-symbol-hover-card"]',
         '[data-testid="webview-download-filename"]', '[data-testid="live-user-turn"]', '[data-testid="live-agent-turn"]',
         '[data-testid="transcript-line-text"]',
+        '[data-testid="context-usage-panel"]', '[data-testid="model-quota-panel"]',
         '#swarm-title', '#swarm-meta', '.msg-body', '#raw', '[data-testid="swarm-raw"]', '#ov-plain'
     ].join(',');
 
