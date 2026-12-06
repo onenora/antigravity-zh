@@ -16,7 +16,7 @@
 | `locale/native.json` | Electron 主进程原生菜单、托盘与对话框译文 | 手工 / AI 编辑 |
 | `locale/glossary.json` | `{ "术语": { "zh": 译名, "avoid": [禁用译名] } }` | 手工 / AI 编辑 |
 | `locale/ignore.json` | 确认无需翻译的原文（品牌、按键名、第三方库报错、Google 内部功能、日期格式等） | 手工 / AI 编辑 |
-| `locale/catalog.json` | `{ app, strings[] }`，当前版本的英文原文清单 | 仅由 `i18n extract` 生成 |
+| `locale/catalog.json` | `{ app, strings[] }`，当前版本的英文原文清单（本地临时清单，已由 `.gitignore` 忽略，不纳入 Git） | 仅由 `i18n extract` 本地生成 |
 | `~/.antigravity-zh/messages.json` | 用户本地覆盖，优先级最高 | 用户自行编辑 |
 
 所有文件按键排序、两空格缩进；`i18n fmt` 负责统一格式，提交前务必运行。
@@ -43,7 +43,7 @@
 ## 流程
 
 ```bash
-node bin/cli.js i18n extract    # 应用运行中：下载前端 bundle 并扫描 language_server，生成 catalog.json
+node bin/cli.js i18n extract    # 应用运行中：下载前端 bundle 并扫描 language_server，本地生成 catalog.json（不提交 Git）
 node bin/cli.js i18n fmt        # 规范化、排序，移除冗余与过期词条，清理 ignore 中已失效的项
 node bin/cli.js i18n missing    # 列出待翻译原文（--json 便于程序处理）
 # 逐条处理：写入 messages.json，或确认无需翻译后写入 ignore.json
@@ -57,7 +57,7 @@ node bin/cli.js i18n check      # 校验，存在 error 时退出码为 1
 | 规则 | 级别 | 含义 |
 | :--- | :--- | :--- |
 | normalize | error | 键需规范化（多余空白、弯引号、`…`） |
-| empty | error | 译文为空（品牌名 `Antigravity` 除外） |
+| empty | error | 译文为空 |
 | placeholder | error | 译文含原文没有的占位符，或 `{0}` `{1}` 缺失、顺序变化 |
 | generic | error | 仅含文本占位且字面量少于 8 个字母，会误配任意文本；改用精确词条或 `{#n}` |
 | number | warn | 原文中的数字未出现在译文 |

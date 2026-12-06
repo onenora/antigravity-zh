@@ -2,6 +2,12 @@
 
 Antigravity 简体中文本地化与字体增强工具。
 
+> [!NOTE]
+> **免责声明与使用说明**
+> - 本项目为社区非官方开源工具，与 Google / Antigravity 官方无任何关联，亦未获得官方认可或赞助。
+> - 本项目仅在用户本机执行界面语言与字体显示辅助：**不修改** `Antigravity.app` 安装包与官方签名，**不读取或导出**任何账号凭据 / OAuth Token，**不拦截、代理或重放**模型请求与网络流量。
+> - 本项目通过本地运行时注入实现界面汉化，并非官方公开的扩展接口。使用前请自行查阅并遵守 [Google Antigravity 服务条款](https://antigravity.google/terms) 与适用政策，自行评估合规风险并承担相应责任。
+
 ---
 
 ## 核心特性
@@ -77,7 +83,7 @@ npm run remove    # 卸载
 | :--- | :--- | :--- |
 | `--font <字体名>` | `JKaiMono` | 全局 UI 字体；`none` 禁用字体注入 |
 | `--code-font <字体名>` | 跟随 `--font` | 代码编辑器与终端独立字体；`none` 不覆盖代码区，`inherit` 恢复跟随 |
-| `--brand-title <模式>` | `english` | 品牌名：`english`（保持英文）/ `hidden`（隐藏）/ `translated`（翻译） |
+| `--brand-title <模式>` | `english` | 品牌名：`english`（保持英文）/ `translated`（翻译） |
 | `--engine <模式>` | `auto` | 引擎：`auto`（Hook 优先，自动降级）/ `hook`（仅主进程 Hook）/ `cdp`（仅事件驱动 CDP） |
 | `--metrics` / `--no-metrics` | `true` | 开启或关闭实时遥测胶囊（默认开启，亦可运行 `metrics on\|off`） |
 | `--restart` | `false` | `launch` 时若应用已在运行（含汉化运行中），先退出再重启 |

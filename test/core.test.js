@@ -50,6 +50,11 @@ describe('core infrastructure', () => {
             assert.equal(saved.metrics, false);
             assert.equal(loadConfig(cfgFile).codeFont, 'JetBrains Mono');
             assert.equal(loadConfig(cfgFile).metrics, false);
+
+            // 旧版配置中遗留的 brandTitle: 'hidden' 自动回退为 'english'
+            fs.writeFileSync(cfgFile, JSON.stringify({ brandTitle: 'hidden' }));
+            assert.equal(loadConfig(cfgFile).brandTitle, 'english');
+            assert.equal(saveConfig({ brandTitle: 'hidden' }, cfgFile).brandTitle, 'english');
             assert.match(hookEngineHash(), /^[0-9a-f]{12}$/);
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -66,9 +71,11 @@ describe('core infrastructure', () => {
             }
             fs.writeFileSync(path.join(src, 'package.json'), '{"version":"1.0.0"}\n');
             fs.writeFileSync(path.join(src, 'locale', 'messages.json'), '{"A":"甲"}\n');
+            fs.writeFileSync(path.join(src, 'locale', 'catalog.json'), '{"app":"1.0.0","strings":["A"]}\n');
             fs.writeFileSync(path.join(src, 'locale', 'old.json'), '{}');
 
             deployRuntime(src, dst);
+            assert.equal(fs.existsSync(path.join(dst, 'locale', 'catalog.json')), false);
             const localeInoBefore = fs.statSync(path.join(dst, 'locale')).ino;
 
             // 删除旧文件并修改内容，再次部署后 locale 目录 inode 应保持不变（确保运行中 fs.watch 不失效）
@@ -184,5 +191,9 @@ describe('core infrastructure', () => {
         const ok = spawnSync(process.execPath, [cli, '--help'], { encoding: 'utf8' });
         assert.equal(ok.status, 0);
         assert.match(ok.stdout, /doctor/);
+
+        const rejected = spawnSync(process.execPath, [cli, 'config', '--brand-title', 'hidden'], { encoding: 'utf8' });
+        assert.equal(rejected.status, 1);
+        assert.match(rejected.stderr, /english \| translated/);
     });
 });

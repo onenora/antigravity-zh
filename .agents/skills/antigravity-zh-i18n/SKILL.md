@@ -9,7 +9,7 @@ description: Antigravity 升级或词条维护时，执行提取、去重、补�
 
 ## 标准流程
 
-1. 确保 Antigravity 正在运行，提取最新原文清单：
+1. 确保 Antigravity 正在运行，本地提取最新原文清单（生成 `locale/catalog.json`，已由 `.gitignore` 忽略，无需提交）：
    ```bash
    node bin/cli.js i18n extract
    ```

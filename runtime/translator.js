@@ -220,7 +220,7 @@ function createTranslator(messages) {
         return null;
     }
 
-    /** @returns {string|null} 译文；无匹配返回 null（空字符串表示隐藏） */
+    /** @returns {string|null} 译文；无匹配返回 null */
     function translate(text) {
         const s = normalize(text);
         if (!s) return null;

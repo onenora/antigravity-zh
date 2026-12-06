@@ -74,11 +74,15 @@ describe('lib/i18n extract, check & store', () => {
             assert.equal(eng.Settings, '偏好设置');
             assert.equal(eng.Antigravity, undefined);
 
-            const hid = store.loadMessages({ brandTitle: 'hidden', overrideFile: override });
-            assert.equal(hid.Antigravity, '');
+            const legacyHidden = store.loadMessages({ brandTitle: 'hidden', overrideFile: override });
+            assert.equal(legacyHidden.Antigravity, undefined);
 
             const tr = store.loadMessages({ brandTitle: 'translated', overrideFile: override });
             assert.equal(tr.Antigravity, '反重力');
+
+            fs.writeFileSync(override, JSON.stringify({ Antigravity: '' }));
+            const blankBrand = store.loadMessages({ brandTitle: 'translated', overrideFile: override });
+            assert.equal(blankBrand.Antigravity, undefined);
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
@@ -104,9 +108,15 @@ describe('lib/i18n extract, check & store', () => {
     it('validates repository locale/messages.json and locale/native.json have zero errors', () => {
         const glossary = store.read('glossary');
         const catalog = store.read('catalog');
-        const msgErrors = lint(store.read('messages'), { glossary, catalog }).filter((i) => i.level === 'error');
+        const messages = store.read('messages');
+        const msgErrors = lint(messages, { glossary, catalog }).filter((i) => i.level === 'error');
+        const noCatalogIssues = lint(messages, { glossary, catalog: { app: null, strings: [] } });
         const nativeErrors = lint(store.read('native'), { glossary }).filter((i) => i.level === 'error');
         assert.deepEqual(msgErrors, []);
+        assert.deepEqual(noCatalogIssues.filter((i) => i.level === 'error' || i.rule === 'stale'), []);
         assert.deepEqual(nativeErrors, []);
+
+        const emptyBrand = lint({ Antigravity: '' }, { glossary });
+        assert.ok(emptyBrand.some((i) => i.rule === 'empty' && i.level === 'error'));
     });
 });

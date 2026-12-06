@@ -24,7 +24,7 @@ describe('runtime/translator', () => {
             'Show {#count} more': '显示另外 {count} 项',
             'Worktree from {branch}': '基于 {branch} 的工作树',
             'Search conversations with {0} in the top left.': '使用左上角的 {0} 搜索对话。',
-            'Antigravity': ''
+            'BlankLabel': ''
         });
 
         assert.equal(translate('Settings'), '设置');
@@ -34,14 +34,14 @@ describe('runtime/translator', () => {
         assert.equal(translate('show 3 more'), '显示另外 3 项'); // sentence-initial lowercase tolerance
         assert.equal(translate('Worktree from main'), '基于 main 的工作树');
         assert.equal(translate('Search conversations with {0} in the top left.'), '使用左上角的 {0} 搜索对话。');
-        assert.equal(translate('Antigravity'), '');
+        assert.equal(translate('BlankLabel'), '');
     });
 
     it('handles shortcut suffix, colon suffix, list splitting, and ellipsis truncation', () => {
         const longKey = 'This is a very long informational banner message shown inside settings';
         const { translate } = createTranslator({
             'Settings': '设置',
-            'Antigravity': '',
+            'BlankLabel': '',
             'Read': '读取',
             'Write': '写入',
             'Execute': '执行',
@@ -49,8 +49,8 @@ describe('runtime/translator', () => {
         });
 
         assert.equal(translate('Settings (⌘,)'), '设置 (⌘,)');
-        // 空译文（如品牌名隐藏模式）不应拼出孤立快捷键
-        assert.equal(translate('Antigravity (⌘K)'), null);
+        // 空译文不应拼出孤立快捷键
+        assert.equal(translate('BlankLabel (⌘K)'), null);
         assert.equal(translate('Settings:'), '设置：');
         assert.equal(translate('Read, Write'), '读取，写入');
         assert.equal(translate('Read and Execute'), '读取和执行');
