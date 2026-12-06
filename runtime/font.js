@@ -1,5 +1,5 @@
 /**
- * 自定义字体样式注入：支持全局 UI 与代码/终端字体独立或统一配置，并精确复位图标字体。
+ * 自定义字体样式注入：支持全局 UI 与代码/终端字体独立或统一配置，并排除图标字体类避免覆盖。
  * 可用作用域变量：AGZH_FONT（UI 字体名）、AGZH_CODE_FONT（可选，代码/终端字体名）、AGZH_ONTEARDOWN。
  */
 (() => {
@@ -33,18 +33,28 @@
   const activeCode = CODE_FONT === UI_FONT ? activeUi : (checkInstalled(CODE_FONT) ? CODE_FONT : '');
   if (!activeUi && !activeCode) return;
 
+  const ICON_SELECTORS = [
+    '[class*="codicon"]',
+    '[class*="icon-"]',
+    '[class*="material-symbols"]',
+    '[class*="google-symbols"]',
+    '[class*="symbol-icon"]',
+    '[class*="symbolIcon"]'
+  ].join(', ');
+  const NOT_ICON = `:not(${ICON_SELECTORS})`;
+
   const rules = [];
   if (activeUi && activeCode && activeUi === activeCode) {
     const safe = escapeCss(activeUi);
     rules.push(`
-    /* 全局 UI、Monaco 编辑器、终端与代码块统一应用字体 */
+    /* 全局 UI、Monaco 编辑器、终端与代码块统一应用字体（排除图标字体类，避免破坏其自身 font-family） */
     body, html,
     .monaco-editor, .monaco-editor .view-lines, .monaco-editor .view-line,
-    .cm-editor, .cm-editor *,
-    .terminal, .terminal *,
-    .xterm, .xterm *,
+    .cm-editor, .cm-editor *${NOT_ICON},
+    .terminal, .terminal *${NOT_ICON},
+    .xterm, .xterm *${NOT_ICON},
     pre, code, kbd,
-    .font-mono, [class*="mtk"] {
+    .font-mono${NOT_ICON}, [class*="mtk"]${NOT_ICON} {
       font-family: "${safe}", "PingFang SC", -apple-system, BlinkMacSystemFont, monospace !important;
     }`);
   } else {
@@ -59,28 +69,17 @@
     if (activeCode) {
       const safeCode = escapeCss(activeCode);
       rules.push(`
-    /* 编辑器、终端与代码块字体 */
+    /* 编辑器、终端与代码块字体（排除图标字体类，避免破坏其自身 font-family） */
     .monaco-editor, .monaco-editor .view-lines, .monaco-editor .view-line,
-    .cm-editor, .cm-editor *,
-    .terminal, .terminal *,
-    .xterm, .xterm *,
+    .cm-editor, .cm-editor *${NOT_ICON},
+    .terminal, .terminal *${NOT_ICON},
+    .xterm, .xterm *${NOT_ICON},
     pre, code, kbd,
-    .font-mono, [class*="mtk"] {
+    .font-mono${NOT_ICON}, [class*="mtk"]${NOT_ICON} {
       font-family: "${safeCode}", "PingFang SC", -apple-system, BlinkMacSystemFont, monospace !important;
     }`);
     }
   }
-
-  rules.push(`
-    /* 精准复位图标字体，杜绝图标变方块或缺失 */
-    [class*="codicon"], [class*="codicon"]::before, [class*="codicon"]::after,
-    .monaco-editor [class*="codicon"], .monaco-editor [class*="codicon"]::before, .monaco-editor [class*="codicon"]::after,
-    [class*="icon-"], [class*="icon-"]::before, [class*="icon-"]::after,
-    [class*="material-symbols"], [class*="material-symbols"]::before, [class*="material-symbols"]::after,
-    [class*="symbol-icon"], [class*="symbol-icon"]::before, [class*="symbol-icon"]::after,
-    [class*="symbolIcon"], [class*="symbolIcon"]::before, [class*="symbolIcon"]::after {
-      font-family: revert !important;
-    }`);
 
   const CSS = rules.join('\n');
 

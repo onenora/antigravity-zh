@@ -106,6 +106,8 @@ function createMockDom() {
             if (selector.includes('[data-testid="context-usage-panel"]') && this.getAttribute('data-testid') === 'context-usage-panel') return true;
             if (selector.includes('[data-testid="model-quota-panel"]') && this.getAttribute('data-testid') === 'model-quota-panel') return true;
             if (selector.includes('.monaco-editor') && this.className.split(/\s+/).includes('monaco-editor')) return true;
+            if (selector.includes('.google-symbols') && this.className.split(/\s+/).includes('google-symbols')) return true;
+            if (selector.includes('[class*="material-symbols"]') && this.className.includes('material-symbols')) return true;
             if (selector.includes('pre') && this.tagName === 'PRE') return true;
             if (selector.includes('[translate="no"]') && this.getAttribute('translate') === 'no') return true;
             return false;
@@ -261,6 +263,10 @@ describe('runtime/i18n DOM engine', () => {
         const quotaText = new MockText('Usage');
         quotaCard.appendChild(quotaText);
 
+        const iconGlyph = new MockElement('span', { class: 'google-symbols' });
+        const iconText = new MockText('notifications');
+        iconGlyph.appendChild(iconText);
+
         const group = new MockElement('div');
         const g1 = new MockText('Show ');
         const g2 = new MockText('3');
@@ -274,6 +280,7 @@ describe('runtime/i18n DOM engine', () => {
         document.body.appendChild(isolatedFile);
         document.body.appendChild(contextCard);
         document.body.appendChild(quotaCard);
+        document.body.appendChild(iconGlyph);
         document.body.appendChild(group);
 
         const teardowns = [];
@@ -287,6 +294,7 @@ describe('runtime/i18n DOM engine', () => {
                 Search: '搜索',
                 'Context Window': '上下文窗口',
                 Usage: '用量',
+                notifications: '通知',
                 'Show {#n} more': '显示另外 {n} 项',
                 Show: '显示'
             },
@@ -302,6 +310,7 @@ describe('runtime/i18n DOM engine', () => {
         assert.equal(isolatedFile.getAttribute('title'), 'Settings');
         assert.equal(contextText.nodeValue, 'Context Window');
         assert.equal(quotaText.nodeValue, 'Usage');
+        assert.equal(iconText.nodeValue, 'notifications');
         // 分组翻译
         assert.equal(g1.nodeValue, '显示另外 3 项');
         assert.equal(g2.nodeValue, '');
@@ -341,6 +350,8 @@ describe('runtime/font CSS injection', () => {
         assert.ok(styleEl.textContent.includes('InstalledFont'));
         assert.ok(!styleEl.textContent.includes('[class*="symbol"],'));
         assert.ok(styleEl.textContent.includes('[class*="material-symbols"]'));
+        assert.ok(styleEl.textContent.includes('[class*="google-symbols"]'));
+        assert.ok(!styleEl.textContent.includes('revert !important'));
 
         while (teardowns.length) teardowns.pop()();
         assert.equal(dom.document.getElementById('antigravity-mac-custom-font'), null);

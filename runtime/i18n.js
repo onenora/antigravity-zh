@@ -16,7 +16,7 @@
         'pre', 'code', '[contenteditable]:not([contenteditable="false"])', '[data-lexical-editor]',
         '.monaco-editor', '.cm-editor', '.terminal', '.xterm', '.code-line', '.code-block', '.line-content',
         '.token', '.hljs', '[class*="mtk"]', '[class*="diffEditor"]', '.font-mono',
-        '[translate="no"]', '.notranslate',
+        '[translate="no"]', '.notranslate', '.google-symbols', '[class*="material-symbols"]',
         '[aria-label="File Viewer"]', '[data-file-uri]', '[data-uri]', '[data-testid="file-title-name"]',
         '[data-testid="entity-pill"]', '[data-project-card="true"]', '.context-scope-mention',
         '[data-quotable-inline="true"]', '.md-divider-spacing', '.cursor-edit',
