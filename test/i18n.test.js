@@ -18,6 +18,9 @@ describe('lib/i18n extract, check & store', () => {
                 label: "Open Settings",
                 title: \`Showing \${n} \${n === 1 ? "item" : "items"}\`,
                 tooltip: "Send feedback as " + user.email,
+                subtitle: "Thinking (" + String(n) + "s)\\u2026",
+                detail: "Allow the " + (a?.name ?? "") + " plugin to " + action + "?",
+                note: "Added " + n + " " + (n === 1 ? "agent" : "agents") + " to sidebar",
                 className: "flex items-center bg-red-500"
             };
             React.createElement("p", null, "No ", plural, " yet");
@@ -27,6 +30,12 @@ describe('lib/i18n extract, check & store', () => {
         assert.ok(strings.includes('Showing {0} item'));
         assert.ok(strings.includes('Showing {0} items'));
         assert.ok(strings.includes('Send feedback as {0}'));
+        assert.ok(strings.includes('Thinking ({0}s)...'));
+        assert.ok(strings.includes('Allow the {0} plugin to {1}?'));
+        assert.ok(strings.includes('Added {0} agent to sidebar'));
+        assert.ok(strings.includes('Added {0} agents to sidebar'));
+        assert.ok(!strings.includes('Thinking ('));
+        assert.ok(!strings.includes('Thinking ({0}'));
         assert.ok(strings.includes('No {0} yet'));
         assert.ok(!strings.some((s) => s.includes('not a template')));
         assert.ok(!strings.some((s) => s.includes('flex items-center')));

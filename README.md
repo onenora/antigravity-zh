@@ -26,8 +26,8 @@ Antigravity 简体中文本地化与字体增强工具。
 ## 测试环境
 
 - **系统**：macOS 27.2（Apple Silicon M1）
-- **Node.js**：`v26.13.0`（最低 `>= 22`）
-- **应用**：Antigravity `2.38.0` 官方版（`/Applications/Antigravity.app`）
+- **Node.js**：`v26.13.1`（最低 `>= 22`）
+- **应用**：Antigravity `2.39.0` 官方版（`/Applications/Antigravity.app`）
 
 ---
 
