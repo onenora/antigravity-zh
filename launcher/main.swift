@@ -233,17 +233,45 @@ func openApp(_ appURL: URL, arguments: [String] = []) throws {
     }
 }
 
+func hasAntigravitySubprocesses() -> Bool {
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+    proc.arguments = ["-f", "Antigravity\\.app/Contents/"]
+    let pipe = Pipe()
+    proc.standardOutput = pipe
+    proc.standardError = FileHandle.nullDevice
+    do {
+        try proc.run()
+        proc.waitUntilExit()
+    } catch {
+        return false
+    }
+    guard proc.terminationStatus == 0 else { return false }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    guard let text = String(data: data, encoding: .utf8) else { return false }
+    let selfPid = getpid()
+    let pids = text.split(whereSeparator: \.isWhitespace).compactMap { pid_t($0) }.filter { $0 > 0 && $0 != selfPid }
+    return pids.contains { pid in
+        guard let path = processPath(for: pid) else { return false }
+        return path.localizedCaseInsensitiveContains("Antigravity.app/Contents/")
+    }
+}
+
 func quitAndWait(_ apps: [NSRunningApplication], timeout: TimeInterval = 10) -> Bool {
     for app in apps where !app.isTerminated {
         app.terminate()
     }
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
-        let alive = apps.contains(where: { !$0.isTerminated }) || !runningAntigravityApps().isEmpty
+        let alive = apps.contains(where: { !$0.isTerminated })
+            || !runningAntigravityApps().isEmpty
+            || hasAntigravitySubprocesses()
         if !alive { return true }
         Thread.sleep(forTimeInterval: 0.15)
     }
-    return !apps.contains(where: { !$0.isTerminated }) && runningAntigravityApps().isEmpty
+    return !apps.contains(where: { !$0.isTerminated })
+        && runningAntigravityApps().isEmpty
+        && !hasAntigravitySubprocesses()
 }
 
 func supportsCliInspectFuse(binaryURL: URL) -> Bool {

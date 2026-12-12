@@ -8,7 +8,7 @@ const path = require('node:path');
 const { extractStrings, skeleton } = require('../lib/i18n/extract');
 const { lint, fix, missing } = require('../lib/i18n/check');
 const store = require('../lib/i18n/store');
-const { binaryText } = require('../lib/i18n/catalog');
+const { binaryText, lsOriginFromLog } = require('../lib/i18n/catalog');
 
 describe('lib/i18n extract, check & store', () => {
     it('extracts UI strings, template ternaries, concatenations, and skips regexes/code', () => {
@@ -92,6 +92,24 @@ describe('lib/i18n extract, check & store', () => {
             fs.writeFileSync(override, JSON.stringify({ Antigravity: '' }));
             const blankBrand = store.loadMessages({ brandTitle: 'translated', overrideFile: override });
             assert.equal(blankBrand.Antigravity, undefined);
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    it('prefers HTTP origin from 2.40.0+ language_server.log and falls back to legacy HTTPS', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agzh-lslog-'));
+        try {
+            const log240 = path.join(tmpDir, 'ls_240.log');
+            fs.writeFileSync(log240, [
+                'Language server listening on random port at 55549 for HTTPS (gRPC)',
+                'Language server listening on random port at 55550 for HTTP'
+            ].join('\n'));
+            assert.equal(lsOriginFromLog(log240), 'http://127.0.0.1:55550');
+
+            const log239 = path.join(tmpDir, 'ls_239.log');
+            fs.writeFileSync(log239, 'Language server listening on random port at 53717 for HTTPS\n');
+            assert.equal(lsOriginFromLog(log239), 'https://127.0.0.1:53717');
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }

@@ -51,7 +51,7 @@ const { appendLog } = require('../lib/log');
 const { MetricsSource, extractCascadeId, toSnapshot } = require('../lib/metrics');
 const { createTranslator } = require('./translator');
 
-const APP_URL_RE = /^https:\/\/127\.0\.0\.1:\d+\//;
+const APP_URL_RE = /^https?:\/\/127\.0\.0\.1:\d+\//;
 const SWARM_URL_RE = /^plugin:\/\/swarm--/i;
 const RELOAD_DEBOUNCE_MS = 300;
 const startedAt = new Date().toISOString();
@@ -187,16 +187,31 @@ function translateNativeText(text) {
     return lead + out + trail;
 }
 
+function isHubWebContents(wc) {
+    if (!wc || wc.isDestroyed()) return false;
+    const url = wc.getURL();
+    if (!APP_URL_RE.test(url)) return false;
+    try {
+        if (typeof wc.getType === 'function' && wc.getType() === 'webview') return false;
+        const defaultSession = electronApis && electronApis.RealSession && electronApis.RealSession.defaultSession;
+        if (defaultSession && wc.session && wc.session !== defaultSession) {
+            // 本地 Hub 主界面（2.40.0+ 为 http://127.0.0.1:*）使用 defaultSession；
+            // 内置浏览器标签页使用 persist:hub-browser-* 分区，远程 SSH 窗口仅走 https://
+            if (url.startsWith('http://')) return false;
+            const storagePath = typeof wc.session.getStoragePath === 'function' ? wc.session.getStoragePath() : '';
+            if (storagePath && /hub-browser-/i.test(storagePath)) return false;
+        }
+    } catch {}
+    return true;
+}
+
 function writeRuntimeState() {
     try {
         fs.mkdirSync(paths.DATA_DIR, { recursive: true });
         const windows = [];
         for (const wc of appContents) {
             try {
-                if (!wc.isDestroyed()) {
-                    const u = wc.getURL();
-                    if (APP_URL_RE.test(u)) windows.push(u);
-                }
+                if (isHubWebContents(wc)) windows.push(wc.getURL());
             } catch {}
         }
         writeFileAtomic(paths.RUNTIME_STATE_FILE, JSON.stringify({
@@ -427,14 +442,14 @@ function injectMetricsToWebContents(wc, cascadeId) {
 function injectWebContents(wc) {
     try {
         if (!wc || wc.isDestroyed()) return;
-        const url = wc.getURL();
-        if (!APP_URL_RE.test(url)) {
+        if (!isHubWebContents(wc)) {
             if (appContents.delete(wc)) {
                 if (metricsSource) metricsSource.setTrackedIds(getTrackedCascadeIds());
                 writeRuntimeState();
             }
             return;
         }
+        const url = wc.getURL();
         const isNew = !appContents.has(wc);
         const prevCid = wcCascadeIds.get(wc) || null;
         const cascadeId = extractCascadeId(url);
@@ -458,8 +473,7 @@ function injectWebContents(wc) {
 function handleInPageNavigate(wc) {
     try {
         if (!wc || wc.isDestroyed()) return;
-        const url = wc.getURL();
-        if (!APP_URL_RE.test(url)) {
+        if (!isHubWebContents(wc)) {
             if (appContents.delete(wc)) {
                 wcCascadeIds.delete(wc);
                 if (metricsSource) metricsSource.setTrackedIds(getTrackedCascadeIds());
@@ -467,6 +481,7 @@ function handleInPageNavigate(wc) {
             }
             return;
         }
+        const url = wc.getURL();
         // 首次接触该窗口时仍走完整注入，已注入窗口仅做轻量级遥测与状态同步，避免重复传输整包源码
         if (!appContents.has(wc)) {
             injectWebContents(wc);
@@ -495,7 +510,7 @@ function attachWebContents(wc, injectNow = false) {
     wc.on('did-navigate-in-page', () => handleInPageNavigate(wc));
     wc.on('did-frame-finish-load', () => {
         try {
-            if (!wc.isDestroyed() && APP_URL_RE.test(wc.getURL()) && state.config && state.config.enabled && state.bundle && state.bundle.source) {
+            if (isHubWebContents(wc) && state.config && state.config.enabled && state.bundle && state.bundle.source) {
                 injectSubFrames(wc, state.bundle.source);
             }
         } catch {}
@@ -507,7 +522,7 @@ function attachWebContents(wc, injectNow = false) {
             writeRuntimeState();
         }
     });
-    if (injectNow && typeof wc.getURL === 'function' && APP_URL_RE.test(wc.getURL())) {
+    if (injectNow && isHubWebContents(wc)) {
         injectWebContents(wc);
     }
 }
@@ -527,7 +542,7 @@ function reloadAll() {
             for (const wc of [...appContents]) {
                 try {
                     if (wc.isDestroyed()) { appContents.delete(wc); continue; }
-                    if (!APP_URL_RE.test(wc.getURL())) continue;
+                    if (!isHubWebContents(wc)) continue;
                     const expr = enable ? state.bundle.source : 'window.__agzh && window.__agzh.teardown()';
                     if (expr) {
                         void Promise.resolve(wc.executeJavaScript(expr, true)).catch(() => {});
@@ -567,7 +582,7 @@ function reloadAll() {
             for (const wc of [...appContents]) {
                 try {
                     if (wc.isDestroyed()) { appContents.delete(wc); continue; }
-                    if (!APP_URL_RE.test(wc.getURL())) continue;
+                    if (!isHubWebContents(wc)) continue;
                     if (enableMetrics) {
                         injectMetricsToWebContents(wc, wcCascadeIds.get(wc) || extractCascadeId(wc.getURL()));
                     } else {
@@ -646,7 +661,7 @@ function patchElectron(electron) {
         ? RealApp.dock.setMenu
         : null;
 
-    electronApis = { RealMenu, origSetApplicationMenu, origTraySetContextMenu, origDockSetMenu };
+    electronApis = { RealMenu, RealSession: electron.session, origSetApplicationMenu, origTraySetContextMenu, origDockSetMenu };
 
     let PatchedMenuItem = RealMenuItem;
     if (typeof RealMenuItem === 'function') {

@@ -77,8 +77,11 @@ function buildGenMetadataBlob({
 describe('lib/metrics decode & compute', () => {
     it('extracts cascadeId from path and query URLs', () => {
         const id = '12345678-1234-5678-9abc-1234567890ab';
+        assert.equal(extractCascadeId(`http://127.0.0.1:4321/c/${id}`), id);
+        assert.equal(extractCascadeId(`http://127.0.0.1:4321/?conversationId=${id.toUpperCase()}`), id);
         assert.equal(extractCascadeId(`https://127.0.0.1:4321/c/${id}`), id);
         assert.equal(extractCascadeId(`https://127.0.0.1:4321/?conversationId=${id.toUpperCase()}`), id);
+        assert.equal(extractCascadeId('http://127.0.0.1:4321/home'), null);
         assert.equal(extractCascadeId('https://127.0.0.1:4321/home'), null);
     });
 

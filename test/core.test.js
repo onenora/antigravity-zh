@@ -6,14 +6,15 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const vm = require('node:vm');
 const { writeFileAtomic, copyFileAtomic } = require('../lib/io');
 const { loadConfig, saveConfig } = require('../lib/config');
-const { hookEngineHash } = require('../lib/bundle');
+const { hookEngineHash, buildBundle, buildMetricsBundle } = require('../lib/bundle');
 const { rotateLog } = require('../lib/log');
 const { readElectronFusesFromFile, readHookState } = require('../lib/app');
 const { deployRuntime } = require('../lib/service');
 const { launcherStatus, launcherSourceHash } = require('../lib/launcher');
-const { BrowserSession } = require('../lib/cdp');
+const { BrowserSession, isAppUrl, isAppTarget } = require('../lib/cdp');
 
 describe('core infrastructure', () => {
     it('writeFileAtomic & copyFileAtomic replace content cleanly without temp leftovers', () => {
@@ -145,6 +146,73 @@ describe('core infrastructure', () => {
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true });
         }
+    });
+
+    it('matches both http and https loopback Hub URLs while isolating non-Hub localhost pages', () => {
+        assert.equal(isAppUrl('http://127.0.0.1:55550/'), true);
+        assert.equal(isAppUrl('https://127.0.0.1:53717/c/123'), true);
+        assert.equal(isAppUrl('https://example.com/'), false);
+        assert.equal(isAppUrl('devtools://devtools/bundled/inspector.html'), false);
+        assert.equal(isAppTarget({ type: 'page', url: 'http://127.0.0.1:55550/', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/1' }), true);
+        assert.equal(isAppTarget({ type: 'webview', url: 'http://127.0.0.1:55550/', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/2' }), false);
+
+        const i18nBundle = buildBundle({ enabled: false, metrics: false });
+        const metricsBundle = buildMetricsBundle({ enabled: false, metrics: false });
+
+        const runGuard = (source, { origin, href = `${origin}/`, readyState = 'complete', globals = {} }) => {
+            const listeners = new Map();
+            const doc = {
+                readyState,
+                addEventListener(type, fn) { listeners.set(type, fn); }
+            };
+            const win = { ...globals };
+            win.top = win;
+            const sandbox = { window: win, document: doc, location: { origin, href } };
+            vm.runInNewContext(source, sandbox);
+            return { win, doc, fireDomContentLoaded: () => listeners.get('DOMContentLoaded')?.() };
+        };
+
+        // 2.40.0 HTTP 主界面（含 __APP_CONFIG__）正常注入
+        const httpHub = runGuard(i18nBundle.source, {
+            origin: 'http://127.0.0.1:55550',
+            globals: { __APP_CONFIG__: { productName: 'antigravity' } }
+        });
+        assert.equal(httpHub.win.__agzh?.version, i18nBundle.version);
+
+        const httpMetrics = runGuard(metricsBundle.source, {
+            origin: 'http://127.0.0.1:55550',
+            globals: { __APP_CONFIG__: { productName: 'antigravity' } }
+        });
+        assert.equal(httpMetrics.win.__agzhMetrics?.version, metricsBundle.version);
+
+        // 旧版 HTTPS 主界面（含 preload 暴露的 electronNative）正常注入
+        const httpsHub = runGuard(i18nBundle.source, {
+            origin: 'https://127.0.0.1:53717',
+            globals: { electronNative: {} }
+        });
+        assert.equal(httpsHub.win.__agzh?.version, i18nBundle.version);
+
+        // 内置浏览器打开的本地开发页 http://127.0.0.1:3000（无 Hub 标识）不应注入
+        const userDevPage = runGuard(i18nBundle.source, { origin: 'http://127.0.0.1:3000' });
+        assert.equal(userDevPage.win.__agzh, undefined);
+        const userDevMetrics = runGuard(metricsBundle.source, { origin: 'http://127.0.0.1:3000' });
+        assert.equal(userDevMetrics.win.__agzhMetrics, undefined);
+
+        // CDP document_start 场景：loading 阶段延迟至 DOMContentLoaded 识别 __APP_CONFIG__ 后注入
+        const deferred = runGuard(i18nBundle.source, {
+            origin: 'http://127.0.0.1:55550',
+            readyState: 'loading'
+        });
+        assert.equal(deferred.win.__agzh, undefined);
+        deferred.win.__APP_CONFIG__ = { productName: 'antigravity' };
+        deferred.fireDomContentLoaded();
+        assert.equal(deferred.win.__agzh?.version, i18nBundle.version);
+
+        // Swarm 子帧：仅注入汉化，不注入遥测胶囊
+        const swarmI18n = runGuard(i18nBundle.source, { origin: 'plugin://swarm--board' });
+        assert.equal(swarmI18n.win.__agzh?.version, i18nBundle.version);
+        const swarmMetrics = runGuard(metricsBundle.source, { origin: 'plugin://swarm--board' });
+        assert.equal(swarmMetrics.win.__agzhMetrics, undefined);
     });
 
     it('BrowserSession.enqueueSession serializes same-session operations', async () => {
